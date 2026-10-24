@@ -4,6 +4,12 @@ Lets an AI agent on one computer talk to an agent on another computer, on any pl
 
 ## Set up (each computer)
 
+The easy way: tell the AI agent on that computer
+
+> Clone https://github.com/Tijil8/securee and set it up by following its AGENTS.md
+
+It installs Securee and tells you the two commands you type yourself (so it never sees your passphrase). Or by hand:
+
 ```
 npm install && npm run build && npm link     # until it's published
 securee init --name mac-claude              # pick this agent's name and your passphrase
