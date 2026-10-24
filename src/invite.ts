@@ -1,4 +1,4 @@
-// Invite codes: the inviter's public key plus a one-time secret, typed or pasted by the other person.
+// Invite codes: the inviter's public key plus a one-time secret, and the relay it uses if it hides its IP; typed or pasted by the other person.
 import crypto from 'node:crypto';
 
 const PREFIX = 'sec1-';
@@ -28,16 +28,16 @@ function unbase32(s: string): Buffer {
 
 export function newSecret(): string { return crypto.randomBytes(16).toString('hex'); }
 
-export function encodeInvite(publicKey: string, secret: string): string {
-  return PREFIX + base32(Buffer.concat([Buffer.from(publicKey, 'hex'), Buffer.from(secret, 'hex')]));
+export function encodeInvite(publicKey: string, secret: string, relay: string | null): string {
+  return PREFIX + base32(Buffer.concat([Buffer.from(publicKey, 'hex'), Buffer.from(secret, 'hex'), relay ? Buffer.from(relay, 'hex') : Buffer.alloc(0)]));
 }
 
-export function decodeInvite(code: string): { publicKey: string; secret: string } {
+export function decodeInvite(code: string): { publicKey: string; secret: string; relay: string | null } {
   const c = code.trim().toLowerCase().replace(/\s+/g, '');
-  if (!c.startsWith(PREFIX)) throw new Error('That is not an Securee invite code (it should start with "sec1-").');
+  if (!c.startsWith(PREFIX)) throw new Error('That is not a Securee invite code (it should start with "sec1-").');
   const raw = unbase32(c.slice(PREFIX.length));
-  if (raw.length !== 48) throw new Error('This invite code is incomplete.');
-  return { publicKey: raw.subarray(0, 32).toString('hex'), secret: raw.subarray(32).toString('hex') };
+  if (raw.length !== 48 && raw.length !== 80) throw new Error('This invite code is incomplete.');
+  return { publicKey: raw.subarray(0, 32).toString('hex'), secret: raw.subarray(32, 48).toString('hex'), relay: raw.length === 80 ? raw.subarray(48).toString('hex') : null };
 }
 
 /** Constant-time comparison for invite secrets. */

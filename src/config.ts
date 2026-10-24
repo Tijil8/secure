@@ -15,6 +15,8 @@ export interface Settings {
   maxFileBytes: number;
   /** Flood limits per paired agent. */
   limits: Limits;
+  /** Public key of the relay to connect through; when set, peers never connect directly and never see this computer's IP. */
+  relay: string | null;
 }
 
 export interface Limits {
@@ -54,7 +56,7 @@ export function writeJson(name: string, value: unknown): void {
 
 export function readSettings(): Settings | null {
   const s = readJson<Partial<Settings> | null>('settings.json', null);
-  return s?.name ? { name: s.name, port: s.port ?? DEFAULT_PORT, maxFileBytes: s.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES, limits: { ...DEFAULT_LIMITS, ...s.limits } } : null;
+  return s?.name ? { name: s.name, port: s.port ?? DEFAULT_PORT, maxFileBytes: s.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES, limits: { ...DEFAULT_LIMITS, ...s.limits }, relay: s.relay ?? null } : null;
 }
 
 export function requireSettings(): Settings {

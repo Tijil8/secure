@@ -6,6 +6,7 @@ import http from 'node:http';
 import { file, type Limits } from './config.js';
 import type { Link } from './link.js';
 import { RULE_KEYS, verifyAudit, type RuleKey } from './store.js';
+import { Passkeys } from './passkey.js';
 import { approvalPage } from './ui.js';
 import { passphraseMatches } from './vault.js';
 import { presetWake, type Wake } from './waker.js';
@@ -22,7 +23,7 @@ export function loadOrCreateAgentKey(): string {
   return k;
 }
 
-type Handler = (body: Record<string, unknown>, url: URL) => Promise<unknown> | unknown;
+type Handler = (body: Record<string, unknown>, url: URL, session: string) => Promise<unknown> | unknown;
 
 /** Human sign-ins live only in this process's memory; a restart signs everyone out. */
 class Sessions {
@@ -53,6 +54,17 @@ class Sessions {
 
 export function startControl(link: Link, port: number, agentKey: string): Promise<http.Server> {
   const sessions = new Sessions(link.settings.limits);
+  const passkeys = new Passkeys(port);
+  // Anything that lets something reach the agent or leave the computer, or loosens a rule, needs a passkey touch for that exact action.
+  const protectedActions: Record<string, (b: Record<string, unknown>, session: string) => unknown> = {
+    approve: (b) => link.approve(str(b.id, 'id')),
+    unpair: (b) => { link.unpair(str(b.peer, 'peer')); return { ok: true }; },
+    rule: (b) => { link.setRule(str(b.peer, 'peer'), rk(b.key), rule(b.rule)); return { ok: true }; },
+    share: (b) => link.shareFolder(str(b.peer, 'peer'), str(b.folder, 'folder'), b.remove === true),
+    'decision-shared': (b) => link.setDecisionShared(str(b.id, 'id'), b.shared === true),
+    wake: (b) => ({ wake: link.setWake(wakeFrom(b)) }),
+    'add-passkey': (_b, session) => passkeys.registerOptions(session, true),
+  };
   const agent: Record<string, Handler> = {
     'GET /agent/status': () => link.status(),
     'POST /agent/invite': () => link.createInvite(),
@@ -74,16 +86,21 @@ export function startControl(link: Link, port: number, agentKey: string): Promis
     'GET /agent/brain-copy': (_b, u) => link.searchCopy(link.store.peerByName(u.searchParams.get('peer') ?? '')?.publicKey ?? '', u.searchParams.get('q') ?? ''),
   };
   const human: Record<string, Handler> = {
-    'GET /human/state': () => ({ ...link.status(), pending: link.pending(), recent: link.store.items.slice(-40).reverse(), decisionsList: link.brain.mine }),
-    'POST /human/approve': (b) => link.approve(str(b.id, 'id')),
+    'GET /human/state': () => ({ ...link.status(), passkeys: passkeys.count, pending: link.pending(), recent: link.store.items.slice(-40).reverse(), decisionsList: link.brain.mine }),
     'POST /human/deny': (b) => link.deny(str(b.id, 'id')),
-    'POST /human/unpair': (b) => { link.unpair(str(b.peer, 'peer')); return { ok: true }; },
-    'POST /human/rule': (b) => { link.setRule(str(b.peer, 'peer'), rk(b.key), rule(b.rule)); return { ok: true }; },
-    'POST /human/share': (b) => link.shareFolder(str(b.peer, 'peer'), str(b.folder, 'folder'), b.remove === true),
     'GET /human/decisions': () => link.brain.mine,
-    'POST /human/decision-shared': (b) => link.setDecisionShared(str(b.id, 'id'), b.shared === true),
-    'POST /human/wake': (b) => ({ wake: link.setWake(wakeFrom(b)) }),
     'GET /human/audit': () => verifyAudit(),
+    'POST /human/passkey/options': (_b, _u, session) => passkeys.registerOptions(session),
+    'POST /human/passkey/register': async (b, _u, session) => ({ passkeys: await passkeys.register(session, str(b.id, 'id'), b.response as never) }),
+    'POST /human/challenge': (b, _u, session) => {
+      const action = str(b.action, 'action');
+      if (!protectedActions[action]) throw new Error(`Unknown action "${action}".`);
+      return passkeys.challenge(session, action, (b.body ?? {}) as Record<string, unknown>);
+    },
+    'POST /human/confirm': async (b, _u, session) => {
+      const { action, body } = await passkeys.confirm(session, str(b.id, 'id'), b.response as never);
+      return protectedActions[action](body, session);
+    },
   };
 
   const server = http.createServer(async (req, res) => {
@@ -94,12 +111,15 @@ export function startControl(link: Link, port: number, agentKey: string): Promis
     };
     // Browsers on other sites must not reach this API: no CORS, and the host must be local.
     if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? '')) return send(403, { error: 'local only' });
+    // Passkeys only work on a named host, so the page always lives on localhost.
+    if (url.pathname === '/ui' && req.method === 'GET' && !(req.headers.host ?? '').startsWith('localhost')) { res.writeHead(302, { location: `http://localhost:${port}/ui` }); return res.end(); }
     if (url.pathname === '/ui' && req.method === 'GET') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY',
         'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'" });
       return res.end(approvalPage());
     }
     const route = `${req.method} ${url.pathname}`;
+    let session = '';
     const isHuman = url.pathname.startsWith('/human/');
     if (isHuman) {
       // A custom header can't be sent cross-site without a preflight, which this server never allows.
@@ -114,13 +134,14 @@ export function startControl(link: Link, port: number, agentKey: string): Promis
       }
       if (route === 'POST /human/logout') { sessions.logout(token); res.setHeader('set-cookie', `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`); return send(200, { ok: true }); }
       if (!sessions.valid(token)) return send(401, { error: 'signin' });
+      session = token;
     }
     const h = (isHuman ? human : agent)[route];
     if (!h) return send(404, { error: 'not found' });
     if (!isHuman && !same(String(req.headers['x-securee-key'] ?? ''), agentKey)) return send(401, { error: 'wrong key' });
     try {
       const body = req.method === 'POST' ? await readBody(req) : {};
-      send(200, (await h(body, url)) ?? null);
+      send(200, (await h(body, url, session)) ?? null);
     } catch (e) {
       send(400, { error: e instanceof Error ? e.message : String(e) });
     }

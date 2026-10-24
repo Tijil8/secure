@@ -38,7 +38,7 @@ export class Link extends EventEmitter<{ item: [Item] }> {
     super();
     this.store = new Store(settings.limits.maxItems);
     this.waker = new Waker(readWake());
-    this.net = new Net(this.keys, (pk) => this.mayConnect(pk));
+    this.net = new Net(this.keys, (pk) => this.mayConnect(pk), { relay: settings.relay, mustDial: (pk) => this.store.joins.some((j) => j.publicKey === pk && j.approved) });
     this.net.on('message', (peer, msg) => this.onMessage(peer, msg));
     this.net.on('online', (peer) => this.onOnline(peer));
     this.net.on('offline', (peer) => this.dropIncoming(peer));
@@ -53,6 +53,7 @@ export class Link extends EventEmitter<{ item: [Item] }> {
     return {
       name: this.settings.name,
       publicKey: this.me,
+      relay: this.settings.relay ? `${this.settings.relay.slice(0, 16)}… (peers can't see this computer's IP)` : 'none: direct connection, paired peers can see this computer\'s IP',
       wake: describeWake(readWake()),
       peers: this.store.peers.map((p) => ({ name: p.name, publicKey: p.publicKey, online: this.net.isOnline(p.publicKey), permissions: p.permissions, shared: p.shared, pairedAt: p.pairedAt, brainCopy: this.brain.copyOf(p.publicKey)?.syncedAt ?? null })),
       pendingApprovals: this.pending().length,
@@ -69,11 +70,14 @@ export class Link extends EventEmitter<{ item: [Item] }> {
     this.store.invites.push({ secret, createdAt: new Date().toISOString(), expiresAt });
     this.store.save();
     audit('invite_created', { expiresAt });
-    return { code: encodeInvite(this.me, secret), expiresAt };
+    return { code: encodeInvite(this.me, secret, this.settings.relay), expiresAt };
   }
 
   join(code: string): { peer: string; safetyNumber: string; status: string } {
-    const { publicKey, secret } = decodeInvite(code);
+    const { publicKey, secret, relay } = decodeInvite(code);
+    if (relay !== this.settings.relay) throw new Error(relay
+      ? `This invite connects through relay ${relay}. Ask your user to run "securee use-relay ${relay}" and restart the daemon, then join again.`
+      : 'This invite is for a direct connection, but this computer uses a relay. Both computers must use the same relay (or both none).');
     if (publicKey === this.me) throw new Error('That invite was created on this computer. Use it on the other one.');
     if (this.store.peer(publicKey)) throw new Error('You are already paired with that agent.');
     this.store.joins = this.store.joins.filter((j) => j.publicKey !== publicKey);
@@ -81,7 +85,6 @@ export class Link extends EventEmitter<{ item: [Item] }> {
     const number = safetyNumber(this.me, publicKey);
     const it = this.store.addItem({ id: newId(), kind: 'pair', direction: 'out', peer: publicKey, peerName: 'invite from another computer', text: `Safety number ${number}`, status: 'awaiting_human' });
     audit('join_started', { id: it.id, peer: publicKey });
-    this.net.dial(publicKey);
     this.changed(it);
     return { peer: publicKey, safetyNumber: number, status: 'Waiting for your user to approve joining on the Securee page, then for the other person to approve.' };
   }
@@ -102,6 +105,7 @@ export class Link extends EventEmitter<{ item: [Item] }> {
   }
 
   setRule(name: string, key: RuleKey, rule: Rule): void {
+    if ((key === 'ask' || key === 'tasks') && rule === 'auto') throw new Error(`${key === 'ask' ? 'Questions' : 'Tasks'} always need your yes: choose "ask" or "never".`);
     const p = this.requirePeer(name);
     p.permissions[key] = rule;
     this.store.save();
@@ -400,10 +404,9 @@ export class Link extends EventEmitter<{ item: [Item] }> {
         if (exists(msg.id)) return;
         if (known.permissions.ask === 'never') return refuse(msg.id, 'Questions from you are turned off on that computer.');
         const flagged = hold(msg.text);
-        const ask = known.permissions.ask === 'ask' || !!flagged;
-        if (ask && full()) return refuse(msg.id, 'Too many of your requests are waiting on that computer; try later.');
-        const it = this.store.addItem({ id: msg.id, kind: 'ask', direction: 'in', peer, peerName: known.name, text: msg.text, status: ask ? 'awaiting_human' : 'delivered', data: flagged });
-        audit('ask_received', { id: it.id, peer, bytes: msg.text.length, needsApproval: ask, warnings: flagged?.warnings });
+        if (full()) return refuse(msg.id, 'Too many of your requests are waiting on that computer; try later.');
+        const it = this.store.addItem({ id: msg.id, kind: 'ask', direction: 'in', peer, peerName: known.name, text: msg.text, status: 'awaiting_human', data: flagged });
+        audit('ask_received', { id: it.id, peer, bytes: msg.text.length, warnings: flagged?.warnings });
         return this.changed(it);
       }
       case 'reply': {

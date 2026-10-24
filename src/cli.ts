@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // securee: set up this computer, run the daemon, serve the agent's MCP tools, and approve from the terminal.
 import fs from 'node:fs';
-import path from 'node:path';
 
 import { DEFAULT_PORT, ensureHome, file, HOME, readJson, readSettings, requireSettings, writeJson } from './config.js';
 import { loadOrCreateAgentKey, startControl } from './control.js';
 import { loadOrCreateIdentity, newIdentity } from './identity.js';
 import { Link } from './link.js';
+import HyperDHT from 'hyperdht';
+
 import { runMcp } from './mcp.js';
+import { runRelay } from './relay.js';
 import { readPassphrase } from './prompt.js';
 import { audit, Store, verifyAudit } from './store.js';
 import { createVault, MIN_PASSPHRASE, unlock, vaultExists } from './vault.js';
@@ -21,16 +23,15 @@ const HELP = `securee: let AI agents on different computers talk, with both peop
   securee daemon                                   run the link (asks for your passphrase; keep it open)
   securee ui                                       print the approval page address
   securee pending                                  list what waits for your approval
-  securee approve <id> | deny <id>                 approve or deny one item (asks for your passphrase)
-  securee share <peer> <folder>                    let a paired agent request files from a folder
-  securee unshare <peer> <folder>                  stop sharing that folder
-  securee rule <peer> <ask|send|files|tasks|brain> <auto|ask|never>
-  securee wake claude|codex [--allow-commands]     wake your agent for questions and tasks YOU approved,
-                                                     read-only for questions; run it in the project folder
-  securee wake custom -- <command> [args…]         any other agent command (not sandboxed by Securee)
-  securee wake off                                 stop waking the agent
+  securee deny <id>                                deny one item (asks for your passphrase)
+  Approving, sharing folders, rules and wake-up are on the approval page: each needs a passkey touch
+  (Touch ID, Windows Hello or your phone), so an agent can't do them even if it knows your passphrase.
   securee audit                                    check that the audit log was not edited
   securee rotate-identity                          new key pair for this computer (stop the daemon first; re-pair after)
+  securee id                                       this computer's public key (to allow it on a relay)
+  securee use-relay <relay-key> | off              connect only through a relay: paired peers never see your IP
+  securee relay                                    run a relay (on a server you trust), prints its key
+  securee relay allow <public-key>                 let a computer use this relay
   securee brain [search words]                     list or search your saved decisions
   securee mcp                                      MCP server for your agent (stdio)
 
@@ -85,11 +86,11 @@ async function main(): Promise<void> {
       await startControl(link, settings.port, key);
       await link.start();
       audit('daemon_started', { name: settings.name });
-      console.log(`Securee "${settings.name}" is running.\nApprovals: http://127.0.0.1:${settings.port}/ui (sign in with your passphrase)`);
+      console.log(`Securee "${settings.name}" is running${settings.relay ? ' through the relay (peers cannot see your IP)' : ''}.\nApprovals: http://localhost:${settings.port}/ui (passphrase, then a passkey touch for each approval)`);
       link.on('item', (it) => {
         if (it.status !== 'awaiting_human') return;
         const warn = (it.data?.warnings as string[] | undefined)?.length ? `\n  WARNING: this ${(it.data!.warnings as string[]).join('; ')}` : '';
-        console.log(`\n[needs you] ${it.kind} ${it.direction === 'in' ? 'from' : 'to'} ${it.peerName}: ${it.text.slice(0, 120)}${warn}\n  securee approve ${it.id}   or   securee deny ${it.id}`);
+        console.log(`\n[needs you] ${it.kind} ${it.direction === 'in' ? 'from' : 'to'} ${it.peerName}: ${it.text.slice(0, 120)}${warn}\n  approve on http://localhost:${settings.port}/ui   or   securee deny ${it.id}`);
       });
       const stop = async () => { await link.stop(); process.exit(0); };
       process.on('SIGINT', stop);
@@ -97,7 +98,7 @@ async function main(): Promise<void> {
       return;
     }
     case 'ui': {
-      console.log(`http://127.0.0.1:${requireSettings().port}/ui`);
+      console.log(`http://localhost:${requireSettings().port}/ui`);
       return;
     }
     case 'pending': {
@@ -106,34 +107,18 @@ async function main(): Promise<void> {
       for (const i of s.pending) console.log(`${i.id}  ${i.kind} ${i.direction === 'in' ? 'from' : 'to'} ${i.peerName}${i.data?.warnings?.length ? `\n  WARNING: this ${i.data.warnings.join('; ')}` : ''}\n  ${i.text.slice(0, 300)}`);
       return;
     }
-    case 'approve':
     case 'deny': {
-      if (!args[0]) throw new Error(`Usage: securee ${cmd} <id>`);
-      const r = await human('POST', `/human/${cmd}`, { id: args[0] }) as unknown as { status: string };
-      console.log(`${cmd === 'approve' ? 'Approved' : 'Denied'}: ${r.status}`);
+      if (!args[0]) throw new Error('Usage: securee deny <id>');
+      const r = await human('POST', '/human/deny', { id: args[0] }) as unknown as { status: string };
+      console.log(`Denied: ${r.status}`);
       return;
     }
+    case 'approve':
     case 'share':
-    case 'unshare': {
-      if (!args[0] || !args[1]) throw new Error(`Usage: securee ${cmd} <peer> <folder>`);
-      const r = await human('POST', '/human/share', { peer: args[0], folder: path.resolve(args[1]), remove: cmd === 'unshare' }) as unknown as string[];
-      console.log(r.length ? `Shared with ${args[0]}:\n  ${r.join('\n  ')}` : `Nothing is shared with ${args[0]}.`);
-      return;
-    }
-    case 'rule': {
-      if (args.length < 3) throw new Error('Usage: securee rule <peer> <ask|send|files|tasks|brain> <auto|ask|never>');
-      await human('POST', '/human/rule', { peer: args[0], key: args[1], rule: args[2] });
-      console.log(`${args[0]}: ${args[1]} = ${args[2]}`);
-      return;
-    }
+    case 'unshare':
+    case 'rule':
     case 'wake': {
-      const preset = args[0];
-      if (!preset) throw new Error('Usage: securee wake claude|codex [--allow-commands]   or   securee wake custom -- <command> [args…]   or   securee wake off');
-      const rest = args.indexOf('--') >= 0 ? args.slice(args.indexOf('--') + 1) : [];
-      const body = { preset, cwd: process.cwd(), allowCommands: args.includes('--allow-commands'), command: rest[0], args: rest.slice(1) };
-      const r = await human('POST', '/human/wake', body) as unknown as { wake: string | null };
-      console.log(r.wake ? `Wakes ${r.wake}\nOnly for questions and tasks you approve.` : 'The agent is no longer woken.');
-      if (preset === 'custom') console.log('A custom command is not sandboxed by Securee: give it only the tools it needs.');
+      console.log(`This needs your passkey (Touch ID, Windows Hello or your phone), so do it on the approval page:\n  http://localhost:${requireSettings().port}/ui\nThe terminal can only list (securee pending) and deny (securee deny <id>).`);
       return;
     }
     case 'audit': {
@@ -156,6 +141,37 @@ async function main(): Promise<void> {
       fs.rmSync(file('brain-copies.sealed'), { force: true });
       audit('identity_rotated', { publicKey: kp.publicKey.toString('hex'), peersRemoved: before });
       console.log(`New identity ${kp.publicKey.toString('hex').slice(0, 16)}…. ${before} paired agent(s) removed: pair with them again.`);
+      return;
+    }
+    case 'id': {
+      requireSettings();
+      unlock(await readPassphrase('Securee passphrase: '));
+      console.log(loadOrCreateIdentity().publicKey.toString('hex'));
+      return;
+    }
+    case 'use-relay': {
+      if (!args[0]) throw new Error('Usage: securee use-relay <relay-key>   or   securee use-relay off');
+      if (args[0] !== 'off' && !/^[0-9a-f]{64}$/.test(args[0])) throw new Error('A relay key is 64 hex characters, printed by "securee relay".');
+      writeJson('settings.json', { ...readSettingsFile(), relay: args[0] === 'off' ? null : args[0] });
+      console.log(args[0] === 'off' ? 'Direct connections again: paired peers can see your IP. Restart the daemon.' : 'This computer now connects only through that relay. Restart the daemon, and set the same relay on the other computer.');
+      return;
+    }
+    case 'relay': {
+      ensureHome();
+      const allowed = () => new Set(readJson<string[]>('relay-allow.json', []));
+      if (args[0] === 'allow') {
+        if (!/^[0-9a-f]{64}$/.test(args[1] ?? '')) throw new Error('Usage: securee relay allow <public-key>   (the key "securee id" prints on that computer)');
+        writeJson('relay-allow.json', [...new Set([...allowed(), args[1]])]);
+        console.log(`Allowed ${args[1].slice(0, 16)}…. ${allowed().size} computer(s) may use this relay.`);
+        return;
+      }
+      const saved = readJson<{ publicKey: string; secretKey: string } | null>('relay-key.json', null);
+      const kp = saved ? { publicKey: Buffer.from(saved.publicKey, 'hex'), secretKey: Buffer.from(saved.secretKey, 'hex') } : HyperDHT.keyPair();
+      if (!saved) writeJson('relay-key.json', { publicKey: kp.publicKey.toString('hex'), secretKey: kp.secretKey.toString('hex') });
+      const stop = await runRelay(kp, allowed, (m) => console.log(`${new Date().toISOString()} ${m}`));
+      console.log(`Securee relay running.\nRelay key: ${kp.publicKey.toString('hex')}\nOn each computer: securee use-relay ${kp.publicKey.toString('hex')}\nAllowed computers: ${allowed().size} (add with: securee relay allow <key>)`);
+      const end = async () => { await stop(); process.exit(0); };
+      process.on('SIGINT', end); process.on('SIGTERM', end);
       return;
     }
     case 'brain': {

@@ -44,7 +44,7 @@ export async function runMcp(): Promise<void> {
   const failed = (item: R) => item.status === 'failed' || item.status === 'denied' ? { status: item.status, reason: item.note ?? 'Declined.' } : null;
   const waitSeconds = z.number().int().min(0).max(300).optional().describe('How long to wait for the result (default 0)');
 
-  const server = new McpServer({ name: 'securee', version: '0.3.0' }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: 'securee', version: '0.4.0' }, { instructions: INSTRUCTIONS });
 
   // ── connection ──
   server.registerTool('whoami', { description: 'This agent\'s Securee name, the agents it is paired with, whether they are online, and what each may do.' },

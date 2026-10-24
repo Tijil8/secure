@@ -8,7 +8,7 @@ import { mac, readSealed, writeSealed } from './vault.js';
 export type Rule = 'auto' | 'ask' | 'never';
 
 export interface Permissions {
-  /** Questions from this peer reach my agent. Even on 'auto', the agent is only woken after my yes. */
+  /** Questions from this peer reach my agent only after my yes ('ask'), or never. */
   ask: Rule;
   /** Text my agent sends (questions, answers, task results) leaves without my approval. */
   send: Rule;
@@ -21,6 +21,9 @@ export interface Permissions {
 }
 
 export const DEFAULT_PERMISSIONS: Permissions = { ask: 'ask', send: 'ask', files: 'ask', tasks: 'ask', brain: 'auto' };
+/** Questions and tasks always reach the agent through the person: 'auto' from older versions becomes 'ask'. */
+const humanFirst = (p: Permissions): Permissions => ({ ...p, ask: p.ask === 'auto' ? 'ask' : p.ask, tasks: p.tasks === 'auto' ? 'ask' : p.tasks });
+
 export const RULE_KEYS = ['ask', 'send', 'files', 'tasks', 'brain'] as const;
 export type RuleKey = typeof RULE_KEYS[number];
 
@@ -68,7 +71,7 @@ export const newId = () => crypto.randomBytes(8).toString('hex');
 const FINISHED: ItemStatus[] = ['sent', 'answered', 'denied', 'failed', 'delivered'];
 
 export class Store {
-  peers = readSealed<Peer[]>('peers.sealed', []).map((p) => ({ ...p, permissions: { ...DEFAULT_PERMISSIONS, ...p.permissions }, shared: p.shared ?? [] }));
+  peers = readSealed<Peer[]>('peers.sealed', []).map((p) => ({ ...p, permissions: humanFirst({ ...DEFAULT_PERMISSIONS, ...p.permissions }), shared: p.shared ?? [] }));
   invites = readSealed<Invite[]>('invites.sealed', []);
   joins = readSealed<Join[]>('joins.sealed', []);
   items = readSealed<Item[]>('items.sealed', []);
