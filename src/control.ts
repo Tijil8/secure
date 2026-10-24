@@ -1,27 +1,58 @@
-// Local-only HTTP API on 127.0.0.1. The agent's key can ask, read and reply; only the human's key can approve, deny or pair.
+// Local-only HTTP API on 127.0.0.1. The agent's key can ask, read and reply. Approving anything needs the passphrase, which is never stored on disk.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 
-import { file } from './config.js';
+import { file, type Limits } from './config.js';
 import type { Link } from './link.js';
-import { RULE_KEYS, type RuleKey } from './store.js';
+import { RULE_KEYS, verifyAudit, type RuleKey } from './store.js';
 import { approvalPage } from './ui.js';
+import { passphraseMatches } from './vault.js';
+import { presetWake, type Wake } from './waker.js';
 
 const MAX_BODY = 1_000_000;
+const COOKIE = 'securee_session';
 
-export interface Keys { agent: string; human: string }
-
-/** One key per role, saved next to the identity; the MCP bridge reads only agent.key. */
-export function loadOrCreateKeys(): Keys {
-  const read = (n: string) => { try { return fs.readFileSync(file(n), 'utf8').trim(); } catch { return ''; } };
-  const make = (n: string) => { const k = crypto.randomBytes(24).toString('hex'); fs.writeFileSync(file(n), k, { mode: 0o600 }); return k; };
-  return { agent: read('agent.key') || make('agent.key'), human: read('human.key') || make('human.key') };
+/** The agent's key, saved for the MCP bridge. It opens only /agent/* routes. */
+export function loadOrCreateAgentKey(): string {
+  try { fs.rmSync(file('human.key'), { force: true }); } catch { /* older versions kept one */ }
+  try { const k = fs.readFileSync(file('agent.key'), 'utf8').trim(); if (k) return k; } catch { /* first run */ }
+  const k = crypto.randomBytes(24).toString('hex');
+  fs.writeFileSync(file('agent.key'), k, { mode: 0o600 });
+  return k;
 }
 
 type Handler = (body: Record<string, unknown>, url: URL) => Promise<unknown> | unknown;
 
-export function startControl(link: Link, port: number, keys: Keys): Promise<http.Server> {
+/** Human sign-ins live only in this process's memory; a restart signs everyone out. */
+class Sessions {
+  private tokens = new Map<string, number>();
+  private failures = 0;
+  private lockedUntil = 0;
+  constructor(private limits: Limits) {}
+
+  login(passphrase: string): string {
+    if (Date.now() < this.lockedUntil) throw new Error(`Too many wrong passphrases. Try again in ${Math.ceil((this.lockedUntil - Date.now()) / 1000)} s.`);
+    if (!passphraseMatches(passphrase)) {
+      if (++this.failures >= this.limits.maxLoginFailures) { this.failures = 0; this.lockedUntil = Date.now() + this.limits.lockoutSeconds * 1000; }
+      throw new Error('Wrong passphrase.');
+    }
+    this.failures = 0;
+    const t = crypto.randomBytes(32).toString('hex');
+    this.tokens.set(t, Date.now() + this.limits.sessionHours * 3600_000);
+    return t;
+  }
+  valid(t: string): boolean {
+    const exp = this.tokens.get(t);
+    if (exp && exp > Date.now()) return true;
+    this.tokens.delete(t);
+    return false;
+  }
+  logout(t: string): void { this.tokens.delete(t); }
+}
+
+export function startControl(link: Link, port: number, agentKey: string): Promise<http.Server> {
+  const sessions = new Sessions(link.settings.limits);
   const agent: Record<string, Handler> = {
     'GET /agent/status': () => link.status(),
     'POST /agent/invite': () => link.createInvite(),
@@ -51,6 +82,8 @@ export function startControl(link: Link, port: number, keys: Keys): Promise<http
     'POST /human/share': (b) => link.shareFolder(str(b.peer, 'peer'), str(b.folder, 'folder'), b.remove === true),
     'GET /human/decisions': () => link.brain.mine,
     'POST /human/decision-shared': (b) => link.setDecisionShared(str(b.id, 'id'), b.shared === true),
+    'POST /human/wake': (b) => ({ wake: link.setWake(wakeFrom(b)) }),
+    'GET /human/audit': () => verifyAudit(),
   };
 
   const server = http.createServer(async (req, res) => {
@@ -61,14 +94,30 @@ export function startControl(link: Link, port: number, keys: Keys): Promise<http
     };
     // Browsers on other sites must not reach this API: no CORS, and the host must be local.
     if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? '')) return send(403, { error: 'local only' });
-    const given = req.headers['x-securee-key'] ?? url.searchParams.get('k') ?? '';
-    if (url.pathname === '/ui') return given === keys.human ? send(200, approvalPage(), 'text/html; charset=utf-8') : send(403, 'Open the link printed by "securee ui".', 'text/plain');
+    if (url.pathname === '/ui' && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY',
+        'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'" });
+      return res.end(approvalPage());
+    }
     const route = `${req.method} ${url.pathname}`;
-    const table = url.pathname.startsWith('/human/') ? human : agent;
-    const needed = url.pathname.startsWith('/human/') ? keys.human : keys.agent;
-    const h = table[route];
+    const isHuman = url.pathname.startsWith('/human/');
+    if (isHuman) {
+      // A custom header can't be sent cross-site without a preflight, which this server never allows.
+      if (req.headers['x-securee-human'] !== '1') return send(403, { error: 'missing header' });
+      const token = String(req.headers['x-securee-session'] ?? cookie(req.headers.cookie, COOKIE));
+      if (route === 'POST /human/login') {
+        try {
+          const t = sessions.login(String((await readBody(req)).passphrase ?? ''));
+          res.setHeader('set-cookie', `${COOKIE}=${t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${link.settings.limits.sessionHours * 3600}`);
+          return send(200, { token: t });
+        } catch (e) { return send(401, { error: e instanceof Error ? e.message : String(e) }); }
+      }
+      if (route === 'POST /human/logout') { sessions.logout(token); res.setHeader('set-cookie', `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`); return send(200, { ok: true }); }
+      if (!sessions.valid(token)) return send(401, { error: 'signin' });
+    }
+    const h = (isHuman ? human : agent)[route];
     if (!h) return send(404, { error: 'not found' });
-    if (given !== needed) return send(401, { error: 'wrong key' });
+    if (!isHuman && !same(String(req.headers['x-securee-key'] ?? ''), agentKey)) return send(401, { error: 'wrong key' });
     try {
       const body = req.method === 'POST' ? await readBody(req) : {};
       send(200, (await h(body, url)) ?? null);
@@ -90,6 +139,26 @@ function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
     req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(new Error('Body must be JSON.')); } });
     req.on('error', reject);
   });
+}
+
+function cookie(header: string | undefined, name: string): string {
+  for (const part of (header ?? '').split(';')) { const [k, ...v] = part.trim().split('='); if (k === name) return v.join('='); }
+  return '';
+}
+
+function same(a: string, b: string): boolean {
+  const x = Buffer.from(a), y = Buffer.from(b);
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+function wakeFrom(b: Record<string, unknown>): Wake | null {
+  if (b.preset === 'off') return null;
+  const cwd = str(b.cwd, 'cwd');
+  if (!fs.statSync(cwd).isDirectory()) throw new Error('cwd must be a folder.');
+  if (b.preset === 'claude' || b.preset === 'codex') return presetWake(b.preset, cwd, b.allowCommands === true);
+  if (b.preset !== 'custom') throw new Error('preset must be claude, codex, custom or off.');
+  const run = { command: str(b.command, 'command'), args: strs(b.args) };
+  return { preset: 'custom', question: run, task: run, cwd, timeoutMinutes: 30 };
 }
 
 function str(v: unknown, name: string): string {

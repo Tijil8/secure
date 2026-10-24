@@ -1,13 +1,14 @@
-// Everything this computer remembers: paired peers, invites, messages and the audit log. Plain JSON files, local only.
+// Everything this computer remembers: paired peers, invites, messages and the audit log. Locked by the passphrase, local only.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 
-import { file, readJson, writeJson } from './config.js';
+import { file } from './config.js';
+import { mac, readSealed, writeSealed } from './vault.js';
 
 export type Rule = 'auto' | 'ask' | 'never';
 
 export interface Permissions {
-  /** Questions from this peer reach my agent. */
+  /** Questions from this peer reach my agent. Even on 'auto', the agent is only woken after my yes. */
   ask: Rule;
   /** Text my agent sends (questions, answers, task results) leaves without my approval. */
   send: Rule;
@@ -19,7 +20,7 @@ export interface Permissions {
   brain: Rule;
 }
 
-export const DEFAULT_PERMISSIONS: Permissions = { ask: 'auto', send: 'ask', files: 'ask', tasks: 'ask', brain: 'auto' };
+export const DEFAULT_PERMISSIONS: Permissions = { ask: 'ask', send: 'ask', files: 'ask', tasks: 'ask', brain: 'auto' };
 export const RULE_KEYS = ['ask', 'send', 'files', 'tasks', 'brain'] as const;
 export type RuleKey = typeof RULE_KEYS[number];
 
@@ -33,7 +34,7 @@ export interface Peer {
 }
 
 export interface Invite { secret: string; createdAt: string; expiresAt: string }
-export interface Join { publicKey: string; secret: string; createdAt: string }
+export interface Join { publicKey: string; secret: string; createdAt: string; /** My person approved joining; only then is the pairing request sent. */ approved?: boolean }
 
 export type ItemKind = 'pair' | 'ask' | 'reply' | 'file_request' | 'file' | 'task' | 'task_update' | 'brain_query' | 'brain_result';
 export type ItemStatus =
@@ -64,11 +65,15 @@ export interface Item {
 const now = () => new Date().toISOString();
 export const newId = () => crypto.randomBytes(8).toString('hex');
 
+const FINISHED: ItemStatus[] = ['sent', 'answered', 'denied', 'failed', 'delivered'];
+
 export class Store {
-  peers = readJson<Peer[]>('peers.json', []).map((p) => ({ ...p, permissions: { ...DEFAULT_PERMISSIONS, ...p.permissions }, shared: p.shared ?? [] }));
-  invites = readJson<Invite[]>('invites.json', []);
-  joins = readJson<Join[]>('joins.json', []);
-  items = readJson<Item[]>('items.json', []);
+  peers = readSealed<Peer[]>('peers.sealed', []).map((p) => ({ ...p, permissions: { ...DEFAULT_PERMISSIONS, ...p.permissions }, shared: p.shared ?? [] }));
+  invites = readSealed<Invite[]>('invites.sealed', []);
+  joins = readSealed<Join[]>('joins.sealed', []);
+  items = readSealed<Item[]>('items.sealed', []);
+
+  constructor(private maxItems: number) {}
 
   peer(publicKey: string): Peer | undefined { return this.peers.find((p) => p.publicKey === publicKey); }
   peerByName(name: string): Peer | undefined {
@@ -92,6 +97,7 @@ export class Store {
   addItem(i: Omit<Item, 'createdAt' | 'updatedAt'>): Item {
     const it: Item = { ...i, createdAt: now(), updatedAt: now() };
     this.items.push(it);
+    this.prune();
     this.save();
     return it;
   }
@@ -107,20 +113,61 @@ export class Store {
     return it;
   }
 
+  /** Items from this peer still waiting for the person. */
+  pendingFrom(peer: string): number { return this.items.filter((i) => i.peer === peer && i.direction === 'in' && i.status === 'awaiting_human').length; }
+
+  /** Keeps the newest items; never drops one that still waits for the person or the network. */
+  private prune(): void {
+    let extra = this.items.length - this.maxItems;
+    if (extra <= 0) return;
+    this.items = this.items.filter((i) => !(extra > 0 && FINISHED.includes(i.status) && extra-- > 0));
+  }
+
   pruneInvites(): void {
     const t = Date.now();
     this.invites = this.invites.filter((i) => Date.parse(i.expiresAt) > t);
   }
 
   save(): void {
-    writeJson('peers.json', this.peers);
-    writeJson('invites.json', this.invites);
-    writeJson('joins.json', this.joins);
-    writeJson('items.json', this.items);
+    writeSealed('peers.sealed', this.peers);
+    writeSealed('invites.sealed', this.invites);
+    writeSealed('joins.sealed', this.joins);
+    writeSealed('items.sealed', this.items);
   }
 }
 
-/** Append-only record of every decision and every byte that left or arrived. */
+let lastMac: string | null = null;
+const GENESIS = '0'.repeat(64);
+
+function tailMac(): string {
+  try {
+    const lines = fs.readFileSync(file('audit.jsonl'), 'utf8').trimEnd().split('\n');
+    return (JSON.parse(lines.at(-1) ?? '') as { mac?: string }).mac ?? GENESIS;
+  } catch { return GENESIS; }
+}
+
+/** Append-only record of every decision and every byte that left or arrived. Each line is chained to the one before with a passphrase-keyed MAC, so edits or deletions show up in "securee audit". */
 export function audit(event: string, detail: Record<string, unknown>): void {
-  fs.appendFileSync(file('audit.jsonl'), JSON.stringify({ at: now(), event, ...detail }) + '\n', { mode: 0o600 });
+  const prev = lastMac ?? tailMac();
+  const body = JSON.stringify({ at: now(), event, ...detail, prev });
+  const m = mac(body);
+  fs.appendFileSync(file('audit.jsonl'), `${body.slice(0, -1)},"mac":"${m}"}\n`, { mode: 0o600 });
+  lastMac = m;
+}
+
+export function verifyAudit(): { lines: number; brokenAt: number | null; reason?: string } {
+  let raw = '';
+  try { raw = fs.readFileSync(file('audit.jsonl'), 'utf8'); } catch { return { lines: 0, brokenAt: null }; }
+  const lines = raw.split('\n').filter(Boolean);
+  let prev = GENESIS;
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    const cut = line.lastIndexOf(',"mac":"');
+    const body = `${line.slice(0, cut)}}`;
+    const m = line.slice(cut + 8, -2);
+    if (cut < 0 || (JSON.parse(body) as { prev?: string }).prev !== prev) return { lines: lines.length, brokenAt: n + 1, reason: 'a line before it was removed or reordered' };
+    if (mac(body) !== m) return { lines: lines.length, brokenAt: n + 1, reason: 'this line was changed' };
+    prev = m;
+  }
+  return { lines: lines.length, brokenAt: null };
 }

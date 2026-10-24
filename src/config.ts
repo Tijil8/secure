@@ -13,9 +13,25 @@ export interface Settings {
   port: number;
   /** Largest file this computer sends or accepts. */
   maxFileBytes: number;
-  /** Optional: how to wake this computer's agent when a question or task arrives (e.g. codex exec -). */
-  wake?: { command: string; args: string[]; cwd?: string; timeoutMinutes?: number };
+  /** Flood limits per paired agent. */
+  limits: Limits;
 }
+
+export interface Limits {
+  /** Messages accepted from one peer per minute; the rest are dropped. */
+  messagesPerMinute: number;
+  /** Items from one peer waiting for the person at once; more are refused. */
+  maxPendingPerPeer: number;
+  /** Finished items kept on this computer; older ones are removed. */
+  maxItems: number;
+  /** Wrong passphrases in a row before the approval page locks for lockoutSeconds. */
+  maxLoginFailures: number;
+  lockoutSeconds: number;
+  /** How long an approval-page sign-in lasts. */
+  sessionHours: number;
+}
+
+export const DEFAULT_LIMITS: Limits = { messagesPerMinute: 60, maxPendingPerPeer: 20, maxItems: 2000, maxLoginFailures: 5, lockoutSeconds: 60, sessionHours: 12 };
 
 export const DEFAULT_PORT = 47800;
 export const DEFAULT_MAX_FILE_BYTES = 200 * 1024 * 1024;
@@ -38,7 +54,7 @@ export function writeJson(name: string, value: unknown): void {
 
 export function readSettings(): Settings | null {
   const s = readJson<Partial<Settings> | null>('settings.json', null);
-  return s?.name ? { name: s.name, port: s.port ?? DEFAULT_PORT, maxFileBytes: s.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES, wake: s.wake } : null;
+  return s?.name ? { name: s.name, port: s.port ?? DEFAULT_PORT, maxFileBytes: s.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES, limits: { ...DEFAULT_LIMITS, ...s.limits } } : null;
 }
 
 export function requireSettings(): Settings {

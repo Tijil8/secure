@@ -1,16 +1,21 @@
-// This computer's key pair: its identity on the network. The secret key never leaves the machine.
+// This computer's key pair: its identity on the network. The secret key never leaves the machine and is stored locked by the passphrase.
 import crypto from 'node:crypto';
 import HyperDHT from 'hyperdht';
 
-import { readJson, writeJson } from './config.js';
+import { readSealed, writeSealed } from './vault.js';
 
 export interface KeyPair { publicKey: Buffer; secretKey: Buffer }
 
 export function loadOrCreateIdentity(): KeyPair {
-  const saved = readJson<{ publicKey: string; secretKey: string } | null>('identity.json', null);
+  const saved = readSealed<{ publicKey: string; secretKey: string } | null>('identity.sealed', null);
   if (saved) return { publicKey: Buffer.from(saved.publicKey, 'hex'), secretKey: Buffer.from(saved.secretKey, 'hex') };
+  return newIdentity();
+}
+
+/** A fresh key pair: every paired agent sees a new computer and must pair again. */
+export function newIdentity(): KeyPair {
   const kp = HyperDHT.keyPair() as KeyPair;
-  writeJson('identity.json', { publicKey: kp.publicKey.toString('hex'), secretKey: kp.secretKey.toString('hex') });
+  writeSealed('identity.sealed', { publicKey: kp.publicKey.toString('hex'), secretKey: kp.secretKey.toString('hex') });
   return kp;
 }
 

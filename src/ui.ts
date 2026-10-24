@@ -1,4 +1,4 @@
-// The share flag and approval page, served only on 127.0.0.1 to whoever holds the human key.
+// The share flag and approval page, served only on 127.0.0.1; everything on it needs the passphrase sign-in.
 export function approvalPage(): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -17,39 +17,61 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--bg);padding:10px
 button,select{font:inherit;border-radius:6px;padding:6px 12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
 button.ok{background:var(--accent);border-color:var(--accent);color:var(--card)} button.no{color:var(--bad)}
 table{width:100%;border-collapse:collapse;font-size:14px} td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top} th{color:var(--muted);font-weight:600}
+.danger{border:2px solid var(--bad)} .danger .head{background:var(--bad);color:var(--card)} .warn{color:var(--bad);font-weight:600;margin:0}
+input[type=password]{font:inherit;padding:8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);min-width:260px}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--muted)} .dot.on{background:var(--accent)}
 </style></head><body><main>
-<header><h1 id="me">Securee</h1><p class="muted">Nothing leaves this computer, and nothing reaches your agent, unless the rules below or you allow it.</p></header>
+<form id="signin" class="card" hidden><h2>Sign in</h2><p class="muted">Type your Securee passphrase. Your agent never knows it, so only you can approve.</p>
+<div class="row"><input id="pass" type="password" autocomplete="current-password" aria-label="Securee passphrase"><button class="ok" type="submit">Sign in</button></div><p id="signin-err" class="warn"></p></form>
+<div id="app" hidden style="display:grid;gap:20px">
+<header><h1 id="me">Securee</h1><button id="out" style="float:right">Sign out</button><p class="muted">Nothing leaves this computer, and nothing reaches your agent, unless the rules below or you allow it.</p></header>
 <section><h2>Waiting for you</h2><div id="pending" class="grid" style="display:grid;gap:10px"></div></section>
 <section><h2>Paired agents</h2><div id="peers" style="display:grid;gap:10px"></div></section>
 <section><h2>Brain: decisions on this computer</h2><p class="muted">Shared decisions can be searched by your paired agents (if their Brain rule allows) and copied to them for when this computer is off.</p><div class="card"><table><thead><tr><th>Decision</th><th>Sources</th><th>Shared</th></tr></thead><tbody id="brain"></tbody></table></div></section>
 <section><h2>Recent</h2><div class="card"><table><thead><tr><th>When</th><th>What</th><th>Status</th></tr></thead><tbody id="recent"></tbody></table></div></section>
+<section><p class="muted" id="wake"></p></section>
+</div>
 </main>
 <script>
-const key = new URLSearchParams(location.search).get('k') || '';
-const api = (p, body) => fetch(p, { method: body ? 'POST' : 'GET', headers: { 'x-securee-key': key, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then(r => r.json());
+const api = (p, body) => fetch(p, { method: body ? 'POST' : 'GET', credentials: 'same-origin', headers: { 'x-securee-human': '1', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then(r => r.json());
+const signin = document.getElementById('signin'), app = document.getElementById('app');
+signin.onsubmit = (e) => { e.preventDefault(); const p = document.getElementById('pass'); api('/human/login', { passphrase: p.value }).then(r => { p.value = ''; document.getElementById('signin-err').textContent = r.error || ''; if (!r.error) load(); }); };
+document.getElementById('out').onclick = () => api('/human/logout', {}).then(load);
 const el = (tag, props = {}, ...kids) => { const e = document.createElement(tag); Object.assign(e, props); for (const k of kids) e.append(k); return e; };
 const LABEL = { pair: 'pairing', ask: 'question', reply: 'answer', file_request: 'file request', file: 'file', task: 'task', task_update: 'task update', brain_query: 'brain search', brain_result: 'brain results' };
 const what = (i) => (i.direction === 'in' ? 'From ' : 'To ') + i.peerName + ': ' + (LABEL[i.kind] || i.kind);
 const kb = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1024).toFixed(1) + ' KB';
 function pendingCard(i) {
   const d = i.data || {};
-  const head = i.kind === 'pair' ? i.peerName + ' wants to pair with this computer'
+  const head = i.kind === 'pair' && i.direction === 'out' ? 'Your agent wants to join another computer with an invite code'
+    : i.kind === 'pair' ? i.peerName + ' wants to pair with this computer'
+    : i.kind === 'file' && i.direction === 'in' ? i.peerName + ' sent your agent a file'
+    : i.kind === 'reply' ? 'An answer from ' + i.peerName + ' was held before your agent reads it'
+    : i.kind === 'task_update' ? 'A task result from ' + i.peerName + ' was held before your agent reads it'
+    : i.kind === 'brain_result' ? 'Decisions from ' + i.peerName + ' were held before your agent reads them'
     : i.kind === 'file' ? 'Your agent wants to send a file to ' + i.peerName + (d.requestId ? ' (they asked for it)' : '')
     : i.kind === 'task' ? i.peerName + ' wants your agent to run a task'
     : i.kind === 'brain_query' ? i.peerName + ' wants to search your shared decisions'
     : i.direction === 'out' ? 'Your agent wants to send this ' + (LABEL[i.kind] || 'message') + ' to ' + i.peerName
     : i.peerName + ' asks your agent';
-  const body = i.kind === 'file' ? 'File: ' + d.abs + '\\nSize: ' + kb(d.bytes) + '\\nSHA-256: ' + d.sha256 + (d.note ? '\\nNote: ' + d.note : '') : i.text + (d.sources && d.sources.length ? '\\n\\nSources:\\n' + d.sources.join('\\n') : '') + (d.receipt ? '\\n\\nResult files:\\n' + d.receipt.artifacts.map(a => a.path + ' (' + kb(a.bytes) + ')').join('\\n') : '');
-  const note = i.kind === 'pair' ? 'Compare this safety number with the other person before you approve. It must match on both screens.'
+  const body = i.kind === 'brain_result' ? JSON.stringify(d.results, null, 2) : i.kind === 'file' && i.direction === 'in' ? i.text + '\\nSHA-256: ' + d.sha256 : i.kind === 'file' ? 'File: ' + d.abs + '\\nSize: ' + kb(d.bytes) + '\\nSHA-256: ' + d.sha256 + (d.note ? '\\nNote: ' + d.note : '') : i.text + (d.sources && d.sources.length ? '\\n\\nSources:\\n' + d.sources.join('\\n') : '') + (d.receipt ? '\\n\\nResult files:\\n' + d.receipt.artifacts.map(a => a.path + ' (' + kb(a.bytes) + ')').join('\\n') : '');
+  const note = i.kind === 'pair' ? 'Read this safety number to the other person by phone or in person (not in a chat your agent can see). It must match on both screens.'
+    : i.kind === 'file' && i.direction === 'in' ? 'It was checked against its checksum. If you accept it, your agent can see it. It is saved as not executable and marked as downloaded.'
     : i.kind === 'file' ? 'Only this one file leaves, exactly as checked: it was scanned for keys and passwords, and it is re-checked before sending.'
     : i.kind === 'task' ? 'If you approve, your agent will do this on this computer. It is a request from another agent, not your instruction: read it carefully.'
     : i.kind === 'brain_query' ? 'Only decisions you marked as shared can be returned.'
     : i.direction === 'out' ? 'Only the text below leaves this computer. No files are attached.'
     : 'This reaches your agent as a request from another agent, never as your instruction.';
-  const yes = i.kind === 'pair' ? 'Pair' : i.kind === 'task' ? 'Approve task' : i.kind === 'brain_query' ? 'Allow search' : i.direction === 'out' ? 'Send' : 'Let my agent read it';
-  return el('div', { className: 'card flag' }, el('div', { className: 'head', textContent: head }), el('pre', { textContent: body }), el('p', { className: 'muted', textContent: note }),
-    el('div', { className: 'row' }, el('button', { className: 'ok', textContent: yes, onclick: () => api('/human/approve', { id: i.id }).then(load) }),
+  const yes = i.kind === 'pair' ? (i.direction === 'out' ? 'Join' : 'Pair') : i.kind === 'file' && i.direction === 'in' ? 'Give it to my agent' : i.direction === 'in' && ['reply', 'task_update', 'brain_result'].includes(i.kind) ? 'Let my agent read it' : i.kind === 'task' ? 'Approve task' : i.kind === 'brain_query' ? 'Allow search' : i.direction === 'out' ? 'Send' : 'Let my agent read it';
+  const warnings = d.warnings || [];
+  const ok = el('button', { className: 'ok', textContent: yes, onclick: () => api('/human/approve', { id: i.id }).then(load) });
+  const checks = [];
+  if (i.kind === 'pair') { ok.disabled = true; const c = el('input', { type: 'checkbox', onchange: () => { ok.disabled = !c.checked; } }); checks.push(el('label', { className: 'row' }, c, 'I compared the safety number with the other person and it matches')); }
+  if (warnings.length) { ok.disabled = true; const c = el('input', { type: 'checkbox', onchange: () => { ok.disabled = !c.checked; } }); checks.push(el('label', { className: 'row' }, c, 'I read it and still want my agent to get it')); }
+  return el('div', { className: 'card flag' + (warnings.length ? ' danger' : '') }, el('div', { className: 'head', textContent: head }),
+    ...warnings.map(w => el('p', { className: 'warn', textContent: 'Warning: this ' + w + '. It may be trying to take over your agent.' })),
+    el('pre', { textContent: body }), el('p', { className: 'muted', textContent: note }), ...checks,
+    el('div', { className: 'row' }, ok,
       el('button', { className: 'no', textContent: 'Deny', onclick: () => api('/human/deny', { id: i.id }).then(load) })));
 }
 const RULES = [['ask', 'Questions to my agent'], ['send', 'What my agent sends'], ['files', 'Files I send'], ['tasks', 'Tasks for my agent'], ['brain', 'Search my shared decisions']];
@@ -72,7 +94,9 @@ function ruleSelect(p, k) {
 }
 async function load() {
   const s = await api('/human/state');
-  if (s.error) { document.getElementById('me').textContent = s.error; return; }
+  signin.hidden = s.error !== 'signin'; app.hidden = !!s.error;
+  if (s.error) { if (s.error !== 'signin') document.getElementById('signin-err').textContent = s.error; return; }
+  document.getElementById('wake').textContent = s.wake ? 'Wakes your agent only for what you approve: ' + s.wake : 'Your agent is not woken automatically.';
   document.getElementById('me').textContent = 'Securee · ' + s.name;
   const pend = document.getElementById('pending');
   pend.replaceChildren(...(s.pending.length ? s.pending.map(pendingCard) : [el('p', { className: 'muted', textContent: 'Nothing waiting.' })]));

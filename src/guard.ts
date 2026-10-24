@@ -3,18 +3,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { SECRETS as SECRET_PATTERNS } from './scan.js';
+
 const BLOCKED_NAMES = [/^\.env(\..*)?$/i, /\.pem$/i, /\.key$/i, /\.p12$/i, /\.pfx$/i, /^id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/i, /credentials/i, /secret/i, /\.kdbx$/i, /^\.npmrc$/i, /^\.netrc$/i, /^\.pgpass$/i];
 const BLOCKED_DIRS = new Set(['.git', '.ssh', '.aws', '.gnupg', '.securee', 'node_modules']);
-const SECRET_PATTERNS: Array<[string, RegExp]> = [
-  ['private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
-  ['AWS access key', /\bAKIA[0-9A-Z]{16}\b/],
-  ['GitHub token', /\bgh[pousr]_[A-Za-z0-9]{36,}\b/],
-  ['OpenAI or Anthropic key', /\bsk-(ant-)?[A-Za-z0-9_-]{20,}\b/],
-  ['Slack token', /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/],
-  ['Google API key', /\bAIza[0-9A-Za-z_-]{35}\b/],
-  ['password or token assignment', /\b(password|passwd|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*['"]?[^\s'"]{8,}/i],
-  ['database URL with password', /\b(postgres|postgresql|mysql|mongodb(\+srv)?):\/\/[^:\s]+:[^@\s]+@/i],
-];
 
 export interface FileCheck { ok: boolean; abs: string; bytes: number; sha256: string; flags: string[]; reason?: string }
 

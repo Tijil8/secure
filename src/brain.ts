@@ -1,5 +1,6 @@
 // The brain: decisions this agent made, with why and where (file, commit, link). Stored locally; only "shared" ones ever leave.
-import { readJson, writeJson } from './config.js';
+import { readSealed, writeSealed } from './vault.js';
+import { secretsIn } from './scan.js';
 import { MAX_LINE_BYTES, type Decision } from './protocol.js';
 import { newId } from './store.js';
 
@@ -26,8 +27,8 @@ export function search<T extends Decision>(all: T[], query: string, limit = 5): 
 export const strip = ({ shared: _s, ...d }: MyDecision): Decision => d;
 
 export class Brain {
-  mine = readJson<MyDecision[]>('brain.json', []);
-  copies = readJson<PeerCopy[]>('brain-copies.json', []);
+  mine = readSealed<MyDecision[]>('brain.sealed', []);
+  copies = readSealed<PeerCopy[]>('brain-copies.sealed', []);
 
   record(input: { title: string; decision: string; why: string; alternatives?: string; sources?: string[]; tags?: string[]; shared?: boolean }): MyDecision {
     const at = new Date().toISOString();
@@ -48,7 +49,8 @@ export class Brain {
 
   remove(id: string): void { this.mine = this.mine.filter((d) => d.id !== id); this.save(); }
 
-  shared(): Decision[] { return this.mine.filter((d) => d.shared).map(strip); }
+  /** Shared decisions, minus any that look like they contain a secret: those never leave. */
+  shared(): Decision[] { return this.mine.filter((d) => d.shared && !secretsIn(JSON.stringify(strip(d))).length).map(strip); }
 
   /** Shared decisions that fit in one message, newest first. */
   syncPayload(): Decision[] {
@@ -65,11 +67,11 @@ export class Brain {
   storeCopy(peer: string, peerName: string, decisions: Decision[]): void {
     this.copies = this.copies.filter((c) => c.peer !== peer);
     this.copies.push({ peer, peerName, syncedAt: new Date().toISOString(), decisions });
-    writeJson('brain-copies.json', this.copies);
+    writeSealed('brain-copies.sealed', this.copies);
   }
 
-  dropCopy(peer: string): void { this.copies = this.copies.filter((c) => c.peer !== peer); writeJson('brain-copies.json', this.copies); }
+  dropCopy(peer: string): void { this.copies = this.copies.filter((c) => c.peer !== peer); writeSealed('brain-copies.sealed', this.copies); }
   copyOf(peer: string): PeerCopy | undefined { return this.copies.find((c) => c.peer === peer); }
 
-  private save(): void { writeJson('brain.json', this.mine); }
+  private save(): void { writeSealed('brain.sealed', this.mine); }
 }
