@@ -61,8 +61,8 @@ export function startControl(link: Link, port: number, keys: Keys): Promise<http
     };
     // Browsers on other sites must not reach this API: no CORS, and the host must be local.
     if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? '')) return send(403, { error: 'local only' });
-    const given = req.headers['x-agentlink-key'] ?? url.searchParams.get('k') ?? '';
-    if (url.pathname === '/ui') return given === keys.human ? send(200, approvalPage(), 'text/html; charset=utf-8') : send(403, 'Open the link printed by "agentlink ui".', 'text/plain');
+    const given = req.headers['x-securee-key'] ?? url.searchParams.get('k') ?? '';
+    if (url.pathname === '/ui') return given === keys.human ? send(200, approvalPage(), 'text/html; charset=utf-8') : send(403, 'Open the link printed by "securee ui".', 'text/plain');
     const route = `${req.method} ${url.pathname}`;
     const table = url.pathname.startsWith('/human/') ? human : agent;
     const needed = url.pathname.startsWith('/human/') ? keys.human : keys.agent;

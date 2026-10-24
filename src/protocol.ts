@@ -1,4 +1,4 @@
-// The messages two Agent Link daemons exchange inside the encrypted connection.
+// The messages two Securee daemons exchange inside the encrypted connection.
 import { z } from 'zod';
 
 export const MAX_LINE_BYTES = 1_000_000;

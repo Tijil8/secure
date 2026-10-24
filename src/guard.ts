@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const BLOCKED_NAMES = [/^\.env(\..*)?$/i, /\.pem$/i, /\.key$/i, /\.p12$/i, /\.pfx$/i, /^id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/i, /credentials/i, /secret/i, /\.kdbx$/i, /^\.npmrc$/i, /^\.netrc$/i, /^\.pgpass$/i];
-const BLOCKED_DIRS = new Set(['.git', '.ssh', '.aws', '.gnupg', '.agentlink', 'node_modules']);
+const BLOCKED_DIRS = new Set(['.git', '.ssh', '.aws', '.gnupg', '.securee', 'node_modules']);
 const SECRET_PATTERNS: Array<[string, RegExp]> = [
   ['private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
   ['AWS access key', /\bAKIA[0-9A-Z]{16}\b/],

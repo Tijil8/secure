@@ -2,7 +2,7 @@
 export function approvalPage(): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Agent Link approvals</title>
+<title>Securee approvals</title>
 <style>
 :root{--bg:#f2f4f6;--card:#fff;--ink:#15202b;--muted:#5b6875;--line:#d6dce2;--accent:#0e6e66;--warn:#a8661a;--warn-soft:#f6ead9;--bad:#a3322b}
 @media (prefers-color-scheme:dark){:root{--bg:#11171d;--card:#182129;--ink:#e4eaef;--muted:#98a6b3;--line:#2b3742;--accent:#4fc2b6;--warn:#e0a65a;--warn-soft:#3a2c19;--bad:#ec8a82;color-scheme:dark}}
@@ -19,7 +19,7 @@ button.ok{background:var(--accent);border-color:var(--accent);color:var(--card)}
 table{width:100%;border-collapse:collapse;font-size:14px} td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top} th{color:var(--muted);font-weight:600}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--muted)} .dot.on{background:var(--accent)}
 </style></head><body><main>
-<header><h1 id="me">Agent Link</h1><p class="muted">Nothing leaves this computer, and nothing reaches your agent, unless the rules below or you allow it.</p></header>
+<header><h1 id="me">Securee</h1><p class="muted">Nothing leaves this computer, and nothing reaches your agent, unless the rules below or you allow it.</p></header>
 <section><h2>Waiting for you</h2><div id="pending" class="grid" style="display:grid;gap:10px"></div></section>
 <section><h2>Paired agents</h2><div id="peers" style="display:grid;gap:10px"></div></section>
 <section><h2>Brain: decisions on this computer</h2><p class="muted">Shared decisions can be searched by your paired agents (if their Brain rule allows) and copied to them for when this computer is off.</p><div class="card"><table><thead><tr><th>Decision</th><th>Sources</th><th>Shared</th></tr></thead><tbody id="brain"></tbody></table></div></section>
@@ -27,7 +27,7 @@ table{width:100%;border-collapse:collapse;font-size:14px} td,th{text-align:left;
 </main>
 <script>
 const key = new URLSearchParams(location.search).get('k') || '';
-const api = (p, body) => fetch(p, { method: body ? 'POST' : 'GET', headers: { 'x-agentlink-key': key, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then(r => r.json());
+const api = (p, body) => fetch(p, { method: body ? 'POST' : 'GET', headers: { 'x-securee-key': key, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then(r => r.json());
 const el = (tag, props = {}, ...kids) => { const e = document.createElement(tag); Object.assign(e, props); for (const k of kids) e.append(k); return e; };
 const LABEL = { pair: 'pairing', ask: 'question', reply: 'answer', file_request: 'file request', file: 'file', task: 'task', task_update: 'task update', brain_query: 'brain search', brain_result: 'brain results' };
 const what = (i) => (i.direction === 'in' ? 'From ' : 'To ') + i.peerName + ': ' + (LABEL[i.kind] || i.kind);
@@ -73,7 +73,7 @@ function ruleSelect(p, k) {
 async function load() {
   const s = await api('/human/state');
   if (s.error) { document.getElementById('me').textContent = s.error; return; }
-  document.getElementById('me').textContent = 'Agent Link · ' + s.name;
+  document.getElementById('me').textContent = 'Securee · ' + s.name;
   const pend = document.getElementById('pending');
   pend.replaceChildren(...(s.pending.length ? s.pending.map(pendingCard) : [el('p', { className: 'muted', textContent: 'Nothing waiting.' })]));
   if (document.activeElement && document.activeElement.tagName === 'INPUT') return;

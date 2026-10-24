@@ -1,9 +1,9 @@
-// Where this computer's Agent Link data lives, and the few settings it has.
+// Where this computer's Securee data lives, and the few settings it has.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const HOME = process.env.AGENTLINK_HOME ?? path.join(os.homedir(), '.agentlink');
+export const HOME = process.env.SECUREE_HOME ?? path.join(os.homedir(), '.securee');
 export const file = (name: string) => path.join(HOME, name);
 
 export interface Settings {
@@ -43,6 +43,6 @@ export function readSettings(): Settings | null {
 
 export function requireSettings(): Settings {
   const s = readSettings();
-  if (!s) throw new Error(`Agent Link is not set up here. Run: agentlink init --name <agent-name>`);
+  if (!s) throw new Error(`Securee is not set up here. Run: securee init --name <agent-name>`);
   return s;
 }

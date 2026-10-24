@@ -1,7 +1,7 @@
 // Invite codes: the inviter's public key plus a one-time secret, typed or pasted by the other person.
 import crypto from 'node:crypto';
 
-const PREFIX = 'al1-';
+const PREFIX = 'sec1-';
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
 
 function base32(buf: Buffer): string {
@@ -34,7 +34,7 @@ export function encodeInvite(publicKey: string, secret: string): string {
 
 export function decodeInvite(code: string): { publicKey: string; secret: string } {
   const c = code.trim().toLowerCase().replace(/\s+/g, '');
-  if (!c.startsWith(PREFIX)) throw new Error('That is not an Agent Link invite code (it should start with "al1-").');
+  if (!c.startsWith(PREFIX)) throw new Error('That is not an Securee invite code (it should start with "sec1-").');
   const raw = unbase32(c.slice(PREFIX.length));
   if (raw.length !== 48) throw new Error('This invite code is incomplete.');
   return { publicKey: raw.subarray(0, 32).toString('hex'), secret: raw.subarray(32).toString('hex') };

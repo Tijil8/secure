@@ -1,4 +1,4 @@
-// Hyperswarm and HyperDHT ship without TypeScript types; only what Agent Link uses is declared.
+// Hyperswarm and HyperDHT ship without TypeScript types; only what Securee uses is declared.
 declare module 'hyperdht' {
   export default class HyperDHT {
     static keyPair(seed?: Buffer): { publicKey: Buffer; secretKey: Buffer };

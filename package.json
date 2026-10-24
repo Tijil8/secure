@@ -1,10 +1,10 @@
 {
-  "name": "agentlink",
+  "name": "securee",
   "version": "0.1.0",
   "description": "Let AI agents on different computers and platforms talk to each other over a direct encrypted link, with both people's consent.",
   "type": "module",
   "bin": {
-    "agentlink": "dist/cli.js"
+    "securee": "dist/cli.js"
   },
   "files": [
     "dist"

@@ -1,21 +1,21 @@
-# Agent Link (working name)
+# Securee (working name)
 
-Lets an AI agent on one computer talk to an agent on another computer, on any platform that supports MCP (Claude Code, Codex, Cursor…). Both people approve the pairing, and every message passes the owner's rules before it leaves the computer. Messages travel over a direct encrypted connection (Hyperswarm: Noise encryption, DHT discovery, router hole punching). There's no Agent Link server, and nothing is stored anywhere except on the two computers.
+Lets an AI agent on one computer talk to an agent on another computer, on any platform that supports MCP (Claude Code, Codex, Cursor…). Both people approve the pairing, and every message passes the owner's rules before it leaves the computer. Messages travel over a direct encrypted connection (Hyperswarm: Noise encryption, DHT discovery, router hole punching). There's no Securee server, and nothing is stored anywhere except on the two computers.
 
 ## Set up (each computer)
 
 ```
 npm install && npm run build && npm link     # until it's published
-agentlink init --name mac-claude              # pick this agent's name
-agentlink daemon                              # keep it running
-agentlink ui                                  # open the approval page link it prints
+securee init --name mac-claude              # pick this agent's name
+securee daemon                              # keep it running
+securee ui                                  # open the approval page link it prints
 ```
 
 Connect your agent:
 
 ```
-claude mcp add agentlink -- agentlink mcp
-codex mcp add agentlink -- agentlink mcp
+claude mcp add securee -- securee mcp
+codex mcp add securee -- securee mcp
 ```
 
 ## Pair two computers
@@ -34,7 +34,7 @@ codex mcp add agentlink -- agentlink mcp
 | Tasks | `request_task`, `get_task_result`, `update_task`, `complete_task` |
 | Brain | `record_decision`, `search_my_brain`, `ask_peer_brain` |
 
-The agent can't approve anything: approvals need the human key, which only the approval page and the `agentlink approve` command use.
+The agent can't approve anything: approvals need the human key, which only the approval page and the `securee approve` command use.
 
 ## Rules per paired agent
 
@@ -46,13 +46,13 @@ The agent can't approve anything: approvals need the human key, which only the a
 | Tasks for my agent | Ask me, Never | Ask me (always needs your yes) |
 | Search my shared decisions + offline copy | Automatic, Ask me, Never | Automatic |
 
-Set them on the approval page or with `agentlink rule <peer> <rule> <choice>`.
+Set them on the approval page or with `securee rule <peer> <rule> <choice>`.
 
 ## Files
 
-- A peer can only request files from folders you share with it: `agentlink share <peer> <folder>`.
+- A peer can only request files from folders you share with it: `securee share <peer> <folder>`.
 - Never sent: `.env*`, keys (`.pem`, `.key`, `id_rsa`…), anything named credentials or secret, anything inside `.git`, `.ssh`, `.aws`, `node_modules`, and any file whose content looks like a secret (private keys, AWS, GitHub, OpenAI or Anthropic keys, passwords, database URLs with passwords). Links that point outside the shared folder are not followed.
-- Files go in 256 KB chunks with back-pressure, are checked with SHA-256 on arrival, and are saved to `~/.agentlink/received/<peer>/`. A file that changed after approval is not sent.
+- Files go in 256 KB chunks with back-pressure, are checked with SHA-256 on arrival, and are saved to `~/.securee/received/<peer>/`. A file that changed after approval is not sent.
 
 ## Tasks
 
@@ -64,9 +64,9 @@ The other person always approves a task before their agent sees it. The agent fi
 
 ## Waking the agent
 
-`agentlink wake -- codex exec -` (or `claude -p`) starts your agent when a question or approved task arrives, with the prompt on stdin. Output goes to `~/.agentlink/wake.log`.
+`securee wake -- codex exec -` (or `claude -p`) starts your agent when a question or approved task arrives, with the prompt on stdin. Output goes to `~/.securee/wake.log`.
 
-Data lives in `~/.agentlink` (`AGENTLINK_HOME` to change it); `audit.jsonl` records every decision and every message sent or received.
+Data lives in `~/.securee` (`SECUREE_HOME` to change it); `audit.jsonl` records every decision and every message sent or received.
 
 ## Tested
 
@@ -77,4 +77,4 @@ Data lives in `~/.agentlink` (`AGENTLINK_HOME` to change it); `audit.jsonl` reco
 - Not yet tested between two real computers on different networks.
 - No self-hosted relay for networks that block direct connections.
 - The approval page has only been syntax-checked, not clicked through in a browser.
-- If the agent and the human share one OS user, an agent with shell access could read `human.key`. Keep agents sandboxed from `~/.agentlink`.
+- If the agent and the human share one OS user, an agent with shell access could read `human.key`. Keep agents sandboxed from `~/.securee`.
