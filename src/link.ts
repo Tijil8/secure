@@ -1,26 +1,40 @@
 // The daemon's rules: who may pair, what reaches the agent, and what needs a human's yes before it leaves this computer.
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
 
-import type { Settings } from './config.js';
-import { loadOrCreateIdentity, safetyNumber, type KeyPair } from './identity.js';
+import { Brain, search } from './brain.js';
+import { file, type Settings } from './config.js';
+import { checkFile, checkOwnFile, hashFile } from './guard.js';
+import { loadOrCreateIdentity, safetyNumber, sign, verify, type KeyPair } from './identity.js';
 import { decodeInvite, encodeInvite, newSecret, sameSecret } from './invite.js';
 import { Net } from './net.js';
-import type { Message } from './protocol.js';
-import { audit, newId, Store, type Item, type Rule } from './store.js';
+import { CHUNK_BYTES, type Artifact, type Message } from './protocol.js';
+import { audit, newId, Store, type Item, type ItemKind, type Peer, type Rule, type RuleKey } from './store.js';
+import { Waker } from './waker.js';
 
 const INVITE_HOURS = 24;
+const receiptPayload = (task: string, state: string, note: string, artifacts: Artifact[], at: string) => JSON.stringify({ task, state, note, artifacts, at });
+
+interface Incoming { fd: number; tmp: string; dest: string; item: string; bytes: number; expected: number; sha256: string }
 
 export class Link extends EventEmitter<{ item: [Item] }> {
   readonly store = new Store();
+  readonly brain = new Brain();
   readonly keys: KeyPair = loadOrCreateIdentity();
   readonly me = this.keys.publicKey.toString('hex');
   private net: Net;
+  private waker: Waker;
+  private incoming = new Map<string, Incoming>();
+  private streaming = new Set<string>();
 
   constructor(readonly settings: Settings) {
     super();
+    this.waker = new Waker(settings);
     this.net = new Net(this.keys, (pk) => this.mayConnect(pk));
     this.net.on('message', (peer, msg) => this.onMessage(peer, msg));
     this.net.on('online', (peer) => this.onOnline(peer));
+    this.net.on('offline', (peer) => this.dropIncoming(peer));
   }
 
   async start(): Promise<void> {
@@ -32,8 +46,10 @@ export class Link extends EventEmitter<{ item: [Item] }> {
     return {
       name: this.settings.name,
       publicKey: this.me,
-      peers: this.store.peers.map((p) => ({ name: p.name, publicKey: p.publicKey, online: this.net.isOnline(p.publicKey), permissions: p.permissions, pairedAt: p.pairedAt })),
+      wake: this.settings.wake ? `${this.settings.wake.command} ${this.settings.wake.args.join(' ')}` : null,
+      peers: this.store.peers.map((p) => ({ name: p.name, publicKey: p.publicKey, online: this.net.isOnline(p.publicKey), permissions: p.permissions, shared: p.shared, pairedAt: p.pairedAt, brainCopy: this.brain.copyOf(p.publicKey)?.syncedAt ?? null })),
       pendingApprovals: this.pending().length,
+      decisions: this.brain.mine.length,
     };
   }
 
@@ -64,61 +80,187 @@ export class Link extends EventEmitter<{ item: [Item] }> {
   unpair(name: string): void {
     const p = this.requirePeer(name);
     this.store.removePeer(p.publicKey);
+    this.brain.dropCopy(p.publicKey);
     this.net.forget(p.publicKey);
     audit('unpaired', { peer: p.publicKey, name: p.name });
   }
 
-  setRule(name: string, key: 'ask' | 'send', rule: Rule): void {
+  setRule(name: string, key: RuleKey, rule: Rule): void {
     const p = this.requirePeer(name);
     p.permissions[key] = rule;
     this.store.save();
     audit('rule_changed', { peer: p.publicKey, key, rule });
+    if (key === 'brain') this.syncBrain(p.publicKey);
+  }
+
+  shareFolder(name: string, folder: string, remove = false): string[] {
+    const p = this.requirePeer(name);
+    const abs = path.resolve(folder);
+    if (!remove && !fs.statSync(abs).isDirectory()) throw new Error('That is not a folder.');
+    p.shared = remove ? p.shared.filter((f) => f !== abs) : [...new Set([...p.shared, abs])];
+    this.store.save();
+    audit(remove ? 'folder_unshared' : 'folder_shared', { peer: p.publicKey, folder: abs });
+    return p.shared;
   }
 
   // ── questions and replies ────────────────────────────────────────────────
 
-  ask(peerName: string, text: string): Item {
+  ask(peerName: string, text: string): Item { return this.outgoing(peerName, 'ask', text); }
+
+  reply(id: string, text: string, sources: string[] = []): Item {
+    const q = this.requireInbox(id, 'ask');
+    const r = this.outgoing(q.peer, 'reply', text, { inReplyTo: q.id, data: { sources } });
+    this.store.setStatus(q.id, 'answered');
+    return r;
+  }
+
+  /** Questions, approved tasks and received files my agent can act on now; questions carry related decisions from my brain. */
+  inbox() {
+    const open = this.store.items.filter((i) => i.direction === 'in' && i.status === 'delivered' && (i.kind === 'ask' || i.kind === 'task' || i.kind === 'file'));
+    return open.map((i) => i.kind === 'ask' ? { ...i, related: search(this.brain.mine, i.text, 3) } : i);
+  }
+
+  /** Waits until something I sent is resolved: an answer, a file, a finished task, brain results, or a refusal. */
+  waitFor(id: string, timeoutMs: number): Promise<{ item: Item; result: Item | null }> {
+    const mine = this.store.item(id);
+    if (!mine || mine.direction !== 'out') return Promise.reject(new Error('Nothing sent from here with that id.'));
+    const result = () => {
+      const r = this.store.items.filter((i) => i.direction === 'in' && i.inReplyTo === id);
+      if (mine.kind === 'task') return r.filter((i) => i.kind === 'task_update' && ['done', 'failed'].includes(String(i.data?.state))).at(-1) ?? null;
+      if (mine.kind === 'file_request') return r.find((i) => i.kind === 'file' && i.status === 'delivered') ?? null;
+      return r.at(-1) ?? null;
+    };
+    const settled = () => { const m = this.store.item(id)!; return result() ?? (m.status === 'failed' || m.status === 'denied' ? null : undefined); };
+    const now = settled();
+    if (now !== undefined || timeoutMs <= 0) return Promise.resolve({ item: this.store.item(id)!, result: now ?? null });
+    return new Promise((resolve) => {
+      const done = () => { clearTimeout(t); this.off('item', on); resolve({ item: this.store.item(id)!, result: settled() ?? null }); };
+      const t = setTimeout(done, timeoutMs);
+      const on = () => { if (settled() !== undefined) done(); };
+      this.on('item', on);
+    });
+  }
+
+  // ── files ────────────────────────────────────────────────────────────────
+
+  requestFile(peerName: string, filePath: string, reason: string): Item {
+    return this.outgoing(peerName, 'file_request', `${filePath}${reason ? ` (${reason})` : ''}`, { data: { path: filePath, reason } });
+  }
+
+  offerFile(peerName: string, filePath: string, note: string): Item {
     const p = this.requirePeer(peerName);
-    if (p.permissions.send === 'never') throw new Error(`Sending to ${p.name} is turned off on this computer.`);
-    const it = this.store.addItem({ id: newId(), kind: 'ask', direction: 'out', peer: p.publicKey, peerName: p.name, text, status: p.permissions.send === 'auto' ? 'queued' : 'awaiting_human' });
-    audit('ask_created', { id: it.id, peer: p.publicKey, bytes: text.length, needsApproval: it.status === 'awaiting_human' });
+    if (p.permissions.files === 'never') throw new Error(`Sending files to ${p.name} is turned off on this computer.`);
+    const c = checkOwnFile(filePath, this.settings.maxFileBytes);
+    if (!c.ok) throw new Error(c.reason);
+    return this.addOutgoingFile(p, c.abs, c.bytes, c.sha256, note);
+  }
+
+  received(): Item[] { return this.store.items.filter((i) => i.kind === 'file' && i.direction === 'in'); }
+
+  private addOutgoingFile(p: Peer, abs: string, bytes: number, sha256: string, note: string, requestId?: string): Item {
+    const it = this.store.addItem({ id: newId(), kind: 'file', direction: 'out', peer: p.publicKey, peerName: p.name, text: `${abs} (${(bytes / 1024).toFixed(1)} KB)${note ? ` · ${note}` : ''}`,
+      status: p.permissions.files === 'auto' ? 'queued' : 'awaiting_human', data: { abs, name: path.basename(abs), bytes, sha256, note, requestId } });
+    audit('file_prepared', { id: it.id, peer: p.publicKey, file: abs, bytes, sha256, needsApproval: it.status === 'awaiting_human' });
     this.flush(p.publicKey);
     this.changed(it);
     return it;
   }
 
-  reply(id: string, text: string): Item {
-    const q = this.store.item(id);
-    if (!q || q.direction !== 'in' || q.kind !== 'ask') throw new Error('There is no question with that id in the inbox.');
-    if (q.status !== 'delivered') throw new Error(`That question is ${q.status}; it can't be answered now.`);
-    const p = this.requirePeer(q.peer);
-    if (p.permissions.send === 'never') throw new Error(`Sending to ${p.name} is turned off on this computer.`);
-    const r = this.store.addItem({ id: newId(), kind: 'reply', direction: 'out', peer: p.publicKey, peerName: p.name, text, inReplyTo: q.id, status: p.permissions.send === 'auto' ? 'queued' : 'awaiting_human' });
-    this.store.setStatus(q.id, 'answered');
-    audit('reply_created', { id: r.id, inReplyTo: q.id, peer: p.publicKey, bytes: text.length, needsApproval: r.status === 'awaiting_human' });
-    this.flush(p.publicKey);
-    this.changed(r);
-    return r;
+  private async streamFile(it: Item): Promise<void> {
+    if (this.streaming.has(it.id)) return;
+    this.streaming.add(it.id);
+    const d = it.data as { abs: string; name: string; bytes: number; sha256: string; note: string; requestId?: string };
+    try {
+      if (hashFile(d.abs) !== d.sha256) throw new Error('The file changed after it was approved; approve it again.');
+      const ok = await this.net.sendDrained(it.peer, { type: 'file_start', id: it.id, inReplyTo: d.requestId, name: d.name, bytes: d.bytes, sha256: d.sha256, note: d.note ?? '' });
+      if (!ok) throw new Error('offline');
+      const fd = fs.openSync(d.abs, 'r');
+      try {
+        const buf = Buffer.alloc(CHUNK_BYTES);
+        for (let seq = 0, n; (n = fs.readSync(fd, buf, 0, CHUNK_BYTES, null)) > 0; seq++) {
+          if (!(await this.net.sendDrained(it.peer, { type: 'file_chunk', id: it.id, seq, data: buf.subarray(0, n).toString('base64') }))) throw new Error('offline');
+        }
+      } finally { fs.closeSync(fd); }
+      await this.net.sendDrained(it.peer, { type: 'file_end', id: it.id });
+      this.store.setStatus(it.id, 'sent');
+      audit('file_sent', { id: it.id, peer: it.peer, file: d.abs, bytes: d.bytes, sha256: d.sha256 });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg === 'offline') this.store.setStatus(it.id, 'queued', 'Connection dropped; it resends when the peer is back.');
+      else { this.store.setStatus(it.id, 'failed', msg); if (d.requestId) this.net.send(it.peer, { type: 'refused', inReplyTo: d.requestId, reason: msg }); }
+    } finally {
+      this.streaming.delete(it.id);
+      this.changed(this.store.item(it.id)!);
+    }
   }
 
-  /** Questions my agent can read and answer now. */
-  inbox(): Item[] { return this.store.items.filter((i) => i.direction === 'in' && i.status === 'delivered'); }
+  // ── tasks ────────────────────────────────────────────────────────────────
 
-  /** The answer to one of my questions, as soon as it arrives. */
-  waitForReply(id: string, timeoutMs: number): Promise<Item | null> {
-    const find = () => this.store.items.find((i) => i.direction === 'in' && i.kind === 'reply' && i.inReplyTo === id) ?? null;
-    const done = find();
-    const mine = this.store.item(id);
-    if (done || !mine || mine.status === 'failed' || mine.status === 'denied') return Promise.resolve(done ?? (mine ?? null));
-    return new Promise((resolve) => {
-      const t = setTimeout(() => { this.off('item', on); resolve(null); }, timeoutMs);
-      const on = (it: Item) => {
-        if ((it.kind === 'reply' && it.inReplyTo === id) || (it.id === id && (it.status === 'failed' || it.status === 'denied'))) {
-          clearTimeout(t); this.off('item', on); resolve(it);
-        }
-      };
-      this.on('item', on);
+  requestTask(peerName: string, text: string): Item { return this.outgoing(peerName, 'task', text); }
+
+  updateTask(id: string, note: string): Item {
+    const t = this.requireInbox(id, 'task');
+    return this.outgoing(t.peer, 'task_update', note, { inReplyTo: t.id, data: { state: 'running' } });
+  }
+
+  completeTask(id: string, note: string, artifactPaths: string[], failed = false): Item {
+    const t = this.requireInbox(id, 'task');
+    const artifacts: Artifact[] = artifactPaths.map((p) => {
+      const abs = path.resolve(p);
+      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`Listed result file does not exist: ${abs}. A task is only done when its files exist.`);
+      return { path: abs, bytes: fs.statSync(abs).size, sha256: hashFile(abs) };
     });
+    const state = failed ? 'failed' : 'done';
+    const at = new Date().toISOString();
+    const signature = sign(this.keys, receiptPayload(t.id, state, note, artifacts, at));
+    const u = this.outgoing(t.peer, 'task_update', note, { inReplyTo: t.id, data: { state, receipt: { artifacts, at, signature } } });
+    this.store.setStatus(t.id, 'answered');
+    audit('task_completed', { id: t.id, state, artifacts: artifacts.length });
+    return u;
+  }
+
+  // ── brain ────────────────────────────────────────────────────────────────
+
+  recordDecision(input: Parameters<Brain['record']>[0]) {
+    const d = this.brain.record(input);
+    audit('decision_recorded', { id: d.id, shared: d.shared });
+    if (d.shared) this.syncAll();
+    return d;
+  }
+
+  setDecisionShared(id: string, shared: boolean) {
+    const d = this.brain.setShared(id, shared);
+    audit('decision_sharing', { id, shared });
+    this.syncAll();
+    return d;
+  }
+
+  searchMine(query: string) { return search(this.brain.mine, query, 10); }
+
+  /** Searches a peer's shared decisions: live when it's online, otherwise from the copy it last synced here. */
+  askBrain(peerName: string, query: string): { item: Item | null; offline: ReturnType<Link['searchCopy']> | null } {
+    const p = this.requirePeer(peerName);
+    if (!this.net.isOnline(p.publicKey)) return { item: null, offline: this.searchCopy(p.publicKey, query) };
+    return { item: this.outgoing(p.publicKey, 'brain_query', query), offline: null };
+  }
+
+  searchCopy(peer: string, query: string) {
+    const c = this.brain.copyOf(peer);
+    return c ? { syncedAt: c.syncedAt, results: search(c.decisions, query, 10) } : null;
+  }
+
+  private syncBrain(peer: string): void {
+    const p = this.store.peer(peer);
+    if (!p || !this.net.isOnline(peer)) return;
+    const decisions = p.permissions.brain === 'auto' ? this.brain.syncPayload() : [];
+    this.net.send(peer, { type: 'brain_sync', decisions, at: new Date().toISOString() });
+  }
+  private syncAll(): void { for (const p of this.store.peers) this.syncBrain(p.publicKey); }
+
+  private answerBrain(peer: string, queryId: string, query: string): void {
+    const results = search(this.brain.shared(), query, 10);
+    this.net.send(peer, { type: 'brain_result', id: newId(), inReplyTo: queryId, results });
+    audit('brain_answered', { peer, queryId, results: results.length });
   }
 
   // ── human approvals (never exposed to the agent) ─────────────────────────
@@ -133,8 +275,13 @@ export class Link extends EventEmitter<{ item: [Item] }> {
       this.store.setStatus(id, 'sent');
       this.net.send(it.peer, { type: 'pair_accepted', name: this.settings.name });
       this.net.dial(it.peer);
+    } else if (it.direction === 'in' && it.kind === 'brain_query') {
+      this.store.setStatus(id, 'answered');
+      this.answerBrain(it.peer, it.id, it.text);
     } else if (it.direction === 'in') {
       this.store.setStatus(id, 'delivered');
+      if (it.kind === 'task') this.net.send(it.peer, { type: 'task_update', id: newId(), inReplyTo: it.id, state: 'accepted', note: 'Approved; the agent will start it.' });
+      if (it.kind === 'task' || it.kind === 'ask') this.waker.ring(it);
     } else {
       this.store.setStatus(id, 'queued');
       this.flush(it.peer);
@@ -148,8 +295,10 @@ export class Link extends EventEmitter<{ item: [Item] }> {
     const it = this.requirePending(id);
     audit('denied', { id, kind: it.kind, direction: it.direction, peer: it.peer });
     this.store.setStatus(id, 'denied');
+    const requestId = (it.data as { requestId?: string } | undefined)?.requestId;
     if (it.kind === 'pair') this.net.send(it.peer, { type: 'pair_denied' });
-    else if (it.direction === 'in') this.net.send(it.peer, { type: 'refused', inReplyTo: it.id, reason: 'The other person declined this question.' });
+    else if (it.direction === 'in') this.net.send(it.peer, { type: 'refused', inReplyTo: it.id, reason: 'The person on that computer declined it.' });
+    else if (requestId) this.net.send(it.peer, { type: 'refused', inReplyTo: requestId, reason: 'The person on that computer declined to send the file.' });
     const out = this.store.item(id)!;
     this.changed(out);
     return out;
@@ -165,6 +314,7 @@ export class Link extends EventEmitter<{ item: [Item] }> {
   private onOnline(peer: string): void {
     if (this.store.joins.some((j) => j.publicKey === peer)) this.sendPairRequest(peer);
     this.flush(peer);
+    this.syncBrain(peer);
   }
 
   private sendPairRequest(peer: string): void {
@@ -172,68 +322,191 @@ export class Link extends EventEmitter<{ item: [Item] }> {
     if (j) this.net.send(peer, { type: 'pair_request', secret: j.secret, name: this.settings.name });
   }
 
-  /** Sends every approved message that was waiting for this peer to come online. */
+  /** Any text my agent sends goes through my "send" rule: automatic, ask me first (the share flag), or never. */
+  private outgoing(peerName: string, kind: ItemKind, text: string, extra: { inReplyTo?: string; data?: Record<string, unknown> } = {}): Item {
+    const p = this.requirePeer(peerName);
+    if (p.permissions.send === 'never') throw new Error(`Sending to ${p.name} is turned off on this computer.`);
+    const it = this.store.addItem({ id: newId(), kind, direction: 'out', peer: p.publicKey, peerName: p.name, text, inReplyTo: extra.inReplyTo, data: extra.data, status: p.permissions.send === 'auto' ? 'queued' : 'awaiting_human' });
+    audit(`${kind}_created`, { id: it.id, peer: p.publicKey, bytes: text.length, needsApproval: it.status === 'awaiting_human' });
+    this.flush(p.publicKey);
+    this.changed(it);
+    return it;
+  }
+
+  private wire(it: Item): Message | null {
+    const d = (it.data ?? {}) as Record<string, any>;
+    switch (it.kind) {
+      case 'ask': return { type: 'ask', id: it.id, text: it.text };
+      case 'reply': return { type: 'reply', id: it.id, inReplyTo: it.inReplyTo!, text: it.text, sources: d.sources ?? [] };
+      case 'file_request': return { type: 'file_request', id: it.id, path: d.path, reason: d.reason ?? '' };
+      case 'task': return { type: 'task', id: it.id, text: it.text };
+      case 'task_update': return { type: 'task_update', id: it.id, inReplyTo: it.inReplyTo!, state: d.state, note: it.text, receipt: d.receipt };
+      case 'brain_query': return { type: 'brain_query', id: it.id, query: it.text };
+      default: return null;
+    }
+  }
+
+  /** Sends everything approved that was waiting for this peer to come online. */
   private flush(peer: string): void {
     if (!this.net.isOnline(peer)) return;
     for (const it of this.store.items.filter((i) => i.peer === peer && i.direction === 'out' && i.status === 'queued')) {
-      const ok = it.kind === 'reply'
-        ? this.net.send(peer, { type: 'reply', id: it.id, inReplyTo: it.inReplyTo!, text: it.text })
-        : this.net.send(peer, { type: 'ask', id: it.id, text: it.text });
-      if (ok) { this.store.setStatus(it.id, 'sent'); audit('sent', { id: it.id, kind: it.kind, peer, bytes: it.text.length }); this.changed(it); }
+      if (it.kind === 'file') { void this.streamFile(it); continue; }
+      const msg = this.wire(it);
+      if (msg && this.net.send(peer, msg)) { this.store.setStatus(it.id, 'sent'); audit('sent', { id: it.id, kind: it.kind, peer, bytes: it.text.length }); this.changed(it); }
     }
   }
 
   private onMessage(peer: string, msg: Message): void {
     const known = this.store.peer(peer);
-    switch (msg.type) {
-      case 'pair_request': {
-        if (known) { this.net.send(peer, { type: 'pair_accepted', name: this.settings.name }); return; }
-        this.store.pruneInvites();
-        const inv = this.store.invites.find((i) => sameSecret(i.secret, msg.secret));
-        if (!inv) { audit('pair_rejected', { peer, reason: 'unknown or expired invite' }); this.net.send(peer, { type: 'pair_denied' }); return; }
-        this.store.invites = this.store.invites.filter((i) => i !== inv);
-        const it = this.store.addItem({ id: newId(), kind: 'pair', direction: 'in', peer, peerName: msg.name, text: `Safety number ${safetyNumber(this.me, peer)}`, status: 'awaiting_human' });
-        audit('pair_requested', { id: it.id, peer, name: msg.name });
-        this.changed(it);
-        return;
-      }
-      case 'pair_accepted': {
-        if (!this.store.joins.some((j) => j.publicKey === peer) && !known) return;
-        this.store.joins = this.store.joins.filter((j) => j.publicKey !== peer);
-        const p = this.store.addPeer(peer, msg.name);
-        audit('paired', { peer, name: p.name });
-        this.flush(peer);
-        return;
-      }
-      case 'pair_denied': {
-        if (!this.store.joins.some((j) => j.publicKey === peer)) return;
-        this.store.joins = this.store.joins.filter((j) => j.publicKey !== peer);
-        this.store.save();
-        audit('pair_denied_by_peer', { peer });
-        return;
-      }
-      default: break;
-    }
+    if (msg.type === 'pair_request' || msg.type === 'pair_accepted' || msg.type === 'pair_denied') return this.onPairing(peer, msg, known);
     if (!known) return;
-    if (msg.type === 'ask') {
-      if (this.store.item(msg.id)) return;
-      if (known.permissions.ask === 'never') { this.net.send(peer, { type: 'refused', inReplyTo: msg.id, reason: 'Questions from you are turned off on that computer.' }); return; }
-      const it = this.store.addItem({ id: msg.id, kind: 'ask', direction: 'in', peer, peerName: known.name, text: msg.text, status: known.permissions.ask === 'auto' ? 'delivered' : 'awaiting_human' });
-      audit('ask_received', { id: it.id, peer, bytes: msg.text.length, needsApproval: it.status === 'awaiting_human' });
-      this.changed(it);
-    } else if (msg.type === 'reply') {
-      const mine = this.store.item(msg.inReplyTo);
-      if (!mine || mine.direction !== 'out' || mine.peer !== peer || this.store.item(msg.id)) return;
-      const it = this.store.addItem({ id: msg.id, kind: 'reply', direction: 'in', peer, peerName: known.name, text: msg.text, inReplyTo: msg.inReplyTo, status: 'delivered' });
-      this.store.setStatus(mine.id, 'answered');
-      audit('reply_received', { id: it.id, inReplyTo: msg.inReplyTo, peer, bytes: msg.text.length });
-      this.changed(it);
-    } else if (msg.type === 'refused') {
-      const mine = this.store.item(msg.inReplyTo);
-      if (!mine || mine.peer !== peer) return;
-      this.store.setStatus(mine.id, 'failed', msg.reason);
-      this.changed(this.store.item(mine.id)!);
+    const exists = (id: string) => !!this.store.item(id);
+    const refuse = (inReplyTo: string, reason: string): void => { this.net.send(peer, { type: "refused", inReplyTo, reason }); };
+    const mineOut = (id: string, kind?: ItemKind) => { const m = this.store.item(id); return m && m.direction === 'out' && m.peer === peer && (!kind || m.kind === kind) ? m : undefined; };
+
+    switch (msg.type) {
+      case 'ask': {
+        if (exists(msg.id)) return;
+        if (known.permissions.ask === 'never') return refuse(msg.id, 'Questions from you are turned off on that computer.');
+        const it = this.store.addItem({ id: msg.id, kind: 'ask', direction: 'in', peer, peerName: known.name, text: msg.text, status: known.permissions.ask === 'auto' ? 'delivered' : 'awaiting_human' });
+        audit('ask_received', { id: it.id, peer, bytes: msg.text.length, needsApproval: it.status === 'awaiting_human' });
+        if (it.status === 'delivered') this.waker.ring(it);
+        return this.changed(it);
+      }
+      case 'reply': {
+        const mine = mineOut(msg.inReplyTo);
+        if (!mine || exists(msg.id)) return;
+        const it = this.store.addItem({ id: msg.id, kind: 'reply', direction: 'in', peer, peerName: known.name, text: msg.text, inReplyTo: msg.inReplyTo, status: 'delivered', data: { sources: msg.sources ?? [] } });
+        this.store.setStatus(mine.id, 'answered');
+        audit('reply_received', { id: it.id, inReplyTo: msg.inReplyTo, peer, bytes: msg.text.length });
+        return this.changed(it);
+      }
+      case 'refused': {
+        const mine = mineOut(msg.inReplyTo);
+        if (!mine) return;
+        this.store.setStatus(mine.id, 'failed', msg.reason);
+        return this.changed(this.store.item(mine.id)!);
+      }
+      case 'file_request': {
+        if (exists(msg.id)) return;
+        const req = this.store.addItem({ id: msg.id, kind: 'file_request', direction: 'in', peer, peerName: known.name, text: `${msg.path}${msg.reason ? ` (${msg.reason})` : ''}`, status: 'answered', data: { path: msg.path, reason: msg.reason } });
+        if (known.permissions.files === 'never') { this.store.setStatus(req.id, 'failed', 'files off'); return refuse(msg.id, 'Sending files to you is turned off on that computer.'); }
+        const c = checkFile(msg.path, known.shared, this.settings.maxFileBytes);
+        audit('file_requested', { id: msg.id, peer, path: msg.path, allowed: c.ok, reason: c.reason });
+        if (!c.ok) { this.store.setStatus(req.id, 'failed', c.reason); return refuse(msg.id, c.reason!); }
+        this.addOutgoingFile(known, c.abs, c.bytes, c.sha256, msg.reason, msg.id);
+        return;
+      }
+      case 'file_start': {
+        if (exists(msg.id) || msg.bytes > this.settings.maxFileBytes) return;
+        if (msg.inReplyTo && !mineOut(msg.inReplyTo, 'file_request')) return;
+        const dir = path.join(file('received'), known.name.replace(/[^a-z0-9-]/gi, '_'));
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+        const dest = uniquePath(dir, path.basename(msg.name).replace(/[^\w.\- ]/g, '_') || 'file');
+        const tmp = `${dest}.part`;
+        const it = this.store.addItem({ id: msg.id, kind: 'file', direction: 'in', peer, peerName: known.name, text: `${path.basename(dest)} (${(msg.bytes / 1024).toFixed(1)} KB)${msg.note ? ` · ${msg.note}` : ''}`, inReplyTo: msg.inReplyTo, status: 'queued', note: 'receiving', data: { name: msg.name, bytes: msg.bytes, sha256: msg.sha256 } });
+        this.incoming.set(msg.id, { fd: fs.openSync(tmp, 'w', 0o600), tmp, dest, item: it.id, bytes: 0, expected: msg.bytes, sha256: msg.sha256 });
+        return this.changed(it);
+      }
+      case 'file_chunk': {
+        const f = this.incoming.get(msg.id);
+        if (!f || this.store.item(f.item)?.peer !== peer) return;
+        const data = Buffer.from(msg.data, 'base64');
+        f.bytes += data.length;
+        if (f.bytes > f.expected) return this.failIncoming(msg.id, 'The file was bigger than announced.');
+        fs.writeSync(f.fd, data);
+        return;
+      }
+      case 'file_end': {
+        const f = this.incoming.get(msg.id);
+        if (!f || this.store.item(f.item)?.peer !== peer) return;
+        fs.closeSync(f.fd);
+        this.incoming.delete(msg.id);
+        if (f.bytes !== f.expected || hashFile(f.tmp) !== f.sha256) { fs.rmSync(f.tmp, { force: true }); this.store.setStatus(f.item, 'failed', 'The file arrived damaged (checksum mismatch), so it was discarded.'); return this.changed(this.store.item(f.item)!); }
+        fs.renameSync(f.tmp, f.dest);
+        const it = this.store.setStatus(f.item, 'delivered', 'verified', { savedTo: f.dest, verified: true })!;
+        if (it.inReplyTo) this.store.setStatus(it.inReplyTo, 'answered');
+        audit('file_received', { id: it.id, peer, savedTo: f.dest, bytes: f.bytes, sha256: f.sha256 });
+        return this.changed(it);
+      }
+      case 'task': {
+        if (exists(msg.id)) return;
+        if (known.permissions.tasks === 'never') return refuse(msg.id, 'Tasks from you are turned off on that computer.');
+        const it = this.store.addItem({ id: msg.id, kind: 'task', direction: 'in', peer, peerName: known.name, text: msg.text, status: 'awaiting_human' });
+        audit('task_received', { id: it.id, peer, bytes: msg.text.length });
+        return this.changed(it);
+      }
+      case 'task_update': {
+        const mine = mineOut(msg.inReplyTo, 'task');
+        if (!mine || exists(msg.id)) return;
+        const verified = msg.receipt ? verify(peer, receiptPayload(msg.inReplyTo, msg.state, msg.note, msg.receipt.artifacts, msg.receipt.at), msg.receipt.signature) : null;
+        const it = this.store.addItem({ id: msg.id, kind: 'task_update', direction: 'in', peer, peerName: known.name, text: msg.note, inReplyTo: msg.inReplyTo, status: 'delivered', data: { state: msg.state, receipt: msg.receipt, receiptVerified: verified } });
+        this.store.setStatus(mine.id, msg.state === 'done' || msg.state === 'failed' ? 'answered' : 'sent', undefined, { state: msg.state });
+        audit('task_update_received', { id: it.id, task: msg.inReplyTo, state: msg.state, receiptVerified: verified });
+        return this.changed(it);
+      }
+      case 'brain_query': {
+        if (exists(msg.id)) return;
+        if (known.permissions.brain === 'never') return refuse(msg.id, 'That computer does not share its decisions with you.');
+        if (known.permissions.brain === 'ask') {
+          const it = this.store.addItem({ id: msg.id, kind: 'brain_query', direction: 'in', peer, peerName: known.name, text: msg.query, status: 'awaiting_human' });
+          return this.changed(it);
+        }
+        this.store.addItem({ id: msg.id, kind: 'brain_query', direction: 'in', peer, peerName: known.name, text: msg.query, status: 'answered' });
+        return this.answerBrain(peer, msg.id, msg.query);
+      }
+      case 'brain_result': {
+        const mine = mineOut(msg.inReplyTo, 'brain_query');
+        if (!mine || exists(msg.id)) return;
+        const it = this.store.addItem({ id: msg.id, kind: 'brain_result', direction: 'in', peer, peerName: known.name, text: `${msg.results.length} decision(s)`, inReplyTo: msg.inReplyTo, status: 'delivered', data: { results: msg.results } });
+        this.store.setStatus(mine.id, 'answered');
+        return this.changed(it);
+      }
+      case 'brain_sync': {
+        this.brain.storeCopy(peer, known.name, msg.decisions);
+        audit('brain_copy_synced', { peer, decisions: msg.decisions.length });
+        return;
+      }
     }
+  }
+
+  private onPairing(peer: string, msg: Extract<Message, { type: 'pair_request' | 'pair_accepted' | 'pair_denied' }>, known: Peer | undefined): void {
+    if (msg.type === 'pair_request') {
+      if (known) { this.net.send(peer, { type: 'pair_accepted', name: this.settings.name }); return; }
+      this.store.pruneInvites();
+      const inv = this.store.invites.find((i) => sameSecret(i.secret, msg.secret));
+      if (!inv) { audit('pair_rejected', { peer, reason: 'unknown or expired invite' }); this.net.send(peer, { type: 'pair_denied' }); return; }
+      this.store.invites = this.store.invites.filter((i) => i !== inv);
+      const it = this.store.addItem({ id: newId(), kind: 'pair', direction: 'in', peer, peerName: msg.name, text: `Safety number ${safetyNumber(this.me, peer)}`, status: 'awaiting_human' });
+      audit('pair_requested', { id: it.id, peer, name: msg.name });
+      this.changed(it);
+    } else if (msg.type === 'pair_accepted') {
+      if (!this.store.joins.some((j) => j.publicKey === peer) && !known) return;
+      this.store.joins = this.store.joins.filter((j) => j.publicKey !== peer);
+      const p = this.store.addPeer(peer, msg.name);
+      audit('paired', { peer, name: p.name });
+      this.flush(peer);
+      this.syncBrain(peer);
+    } else {
+      if (!this.store.joins.some((j) => j.publicKey === peer)) return;
+      this.store.joins = this.store.joins.filter((j) => j.publicKey !== peer);
+      this.store.save();
+      audit('pair_denied_by_peer', { peer });
+    }
+  }
+
+  private failIncoming(id: string, reason: string): void {
+    const f = this.incoming.get(id);
+    if (!f) return;
+    try { fs.closeSync(f.fd); } catch { /* already closed */ }
+    fs.rmSync(f.tmp, { force: true });
+    this.incoming.delete(id);
+    this.store.setStatus(f.item, 'failed', reason);
+    this.changed(this.store.item(f.item)!);
+  }
+
+  private dropIncoming(peer: string): void {
+    for (const [id, f] of this.incoming) if (this.store.item(f.item)?.peer === peer) this.failIncoming(id, 'The connection dropped during the transfer; ask for the file again.');
   }
 
   // ── helpers ──────────────────────────────────────────────────────────────
@@ -244,6 +517,13 @@ export class Link extends EventEmitter<{ item: [Item] }> {
     return p;
   }
 
+  private requireInbox(id: string, kind: ItemKind): Item {
+    const it = this.store.item(id);
+    if (!it || it.direction !== 'in' || it.kind !== kind) throw new Error(`There is no ${kind === 'ask' ? 'question' : kind} with that id in the inbox.`);
+    if (it.status !== 'delivered') throw new Error(`That ${kind === 'ask' ? 'question' : kind} is ${it.status.replace('_', ' ')}; it can't be answered now.`);
+    return it;
+  }
+
   private requirePending(id: string): Item {
     const it = this.store.item(id);
     if (!it || it.status !== 'awaiting_human') throw new Error('Nothing waiting for approval with that id.');
@@ -252,3 +532,12 @@ export class Link extends EventEmitter<{ item: [Item] }> {
 
   private changed(it: Item): void { this.emit('item', it); }
 }
+
+function uniquePath(dir: string, name: string): string {
+  const ext = path.extname(name), base = path.basename(name, ext);
+  for (let i = 0; ; i++) {
+    const p = path.join(dir, i ? `${base} (${i})${ext}` : name);
+    if (!fs.existsSync(p) && !fs.existsSync(`${p}.part`)) return p;
+  }
+}
+

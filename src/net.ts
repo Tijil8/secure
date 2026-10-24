@@ -40,6 +40,14 @@ export class Net extends EventEmitter<NetEvents> {
     return true;
   }
 
+  /** Like send, but waits while the connection's buffer is full, so big files don't pile up in memory. */
+  async sendDrained(peer: string, msg: Message): Promise<boolean> {
+    const c = this.conns.get(peer);
+    if (!c) return false;
+    if (!c.write(JSON.stringify(msg) + '\n')) await new Promise<void>((r) => { c.once('drain', r); c.once('close', r); });
+    return this.conns.get(peer) === c;
+  }
+
   async stop(): Promise<void> { await this.swarm.destroy(); }
 
   private attach(conn: PeerConnection): void {
