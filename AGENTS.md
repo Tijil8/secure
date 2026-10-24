@@ -25,6 +25,8 @@ node dist/cli.js     # prints the list of commands if it worked
 
 No global install and no admin rights are needed. Every Securee command below is `node <FULL PATH>/dist/cli.js <command>`. Find the full path of `dist/cli.js` in this folder and write it out in full each time you tell the person a command, so they can copy and paste it.
 
+Before giving the commands, ask the person for a short name for this computer (letters, numbers, dashes, e.g. `mac` or `pc`). Never show a placeholder like `<name>` in a command: on Windows PowerShell, `<` breaks the command. On Windows, put the path in double quotes.
+
 ## 2. The person runs these (tell them exactly this, then wait)
 
 1. In their own terminal: `node <FULL PATH>/dist/cli.js init --name <a name for this computer>` and choose a passphrase.
