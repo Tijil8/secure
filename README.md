@@ -11,7 +11,7 @@ The easy way: tell the AI agent on that computer
 It installs Securee and tells you the two commands you type yourself (so it never sees your passphrase). Or by hand:
 
 ```
-npm install && npm run build && npm link     # until it's published
+npm ci && npm run build                     # then use "node dist/cli.js" for "securee", or "npm link" if you have admin rights
 securee init --name mac-claude              # pick this agent's name and your passphrase
 securee daemon                              # type your passphrase; keep it running
 securee ui                                  # approval page: http://localhost:47800/ui
