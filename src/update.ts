@@ -1,4 +1,4 @@
-// Updates: each computer runs a pinned copy in ~/.securee/app. Newer versions are found on npm but only installed after the person's yes.
+// Updates: each computer runs a pinned copy in ~/.secure/app. Newer versions are found on npm but only installed after the person's yes.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { file } from './config.js';
 
-const PKG = 'securee';
+const PKG = '@tijil/secure';
 const isWin = process.platform === 'win32';
 
 export const APP_DIR = file('app');
@@ -30,12 +30,12 @@ export function runningAs(): 'app' | 'source' | 'download' {
   return fs.existsSync(path.join(here, '..', '.git')) ? 'source' : 'download';
 }
 
-const registry = () => (process.env.SECUREE_REGISTRY ?? process.env.npm_config_registry ?? 'https://registry.npmjs.org').replace(/\/$/, '');
+const registry = () => (process.env.SECURE_REGISTRY ?? process.env.npm_config_registry ?? 'https://registry.npmjs.org').replace(/\/$/, '');
 
 /** The newest release on npm, with its short list of what changed (the "changes" field of its package.json). */
 export async function latestRelease(): Promise<{ version: string; notes: string[] } | null> {
   try {
-    const r = await fetch(`${registry()}/${PKG}/latest`, { signal: AbortSignal.timeout(5000) });
+    const r = await fetch(`${registry()}/${PKG.replace('/', '%2f')}/latest`, { signal: AbortSignal.timeout(5000) });
     if (!r.ok) return null;
     const j = (await r.json()) as { version?: string; changes?: unknown };
     return j.version ? { version: j.version, notes: Array.isArray(j.changes) ? j.changes.filter((x): x is string => typeof x === 'string').slice(0, 30) : [] } : null;
@@ -66,5 +66,5 @@ export function installVersion(version: string): void {
   if (!fs.existsSync(path.join(APP_DIR, 'package.json'))) fs.writeFileSync(path.join(APP_DIR, 'package.json'), '{"private":true}\n');
   const args = ['install', '--prefix', APP_DIR, '--no-audit', '--no-fund', '--ignore-scripts', '--registry', registry(), `${PKG}@${version}`];
   const r = spawnSync(isWin ? 'npm.cmd' : 'npm', args, { encoding: 'utf8', shell: isWin, timeout: 300_000 });
-  if (r.status !== 0 || installedVersion() !== version) throw new Error(`Could not install Securee ${version}: ${`${r.stderr ?? ''}${r.stdout ?? ''}`.trim().split('\n').slice(-3).join(' ')}`);
+  if (r.status !== 0 || installedVersion() !== version) throw new Error(`Could not install Secure ${version}: ${`${r.stderr ?? ''}${r.stdout ?? ''}`.trim().split('\n').slice(-3).join(' ')}`);
 }

@@ -12,7 +12,7 @@ import { passphraseMatches } from './vault.js';
 import { presetWake, type Wake } from './waker.js';
 
 const MAX_BODY = 1_000_000;
-const COOKIE = 'securee_session';
+const COOKIE = 'secure_session';
 
 /** The agent's key, saved for the MCP bridge. It opens only /agent/* routes. */
 export function loadOrCreateAgentKey(): string {
@@ -131,8 +131,8 @@ export function startControl(link: Link, port: number, agentKey: string, carried
     const isHuman = url.pathname.startsWith('/human/');
     if (isHuman) {
       // A custom header can't be sent cross-site without a preflight, which this server never allows.
-      if (req.headers['x-securee-human'] !== '1') return send(403, { error: 'missing header' });
-      const token = String(req.headers['x-securee-session'] ?? cookie(req.headers.cookie, COOKIE));
+      if (req.headers['x-secure-human'] !== '1') return send(403, { error: 'missing header' });
+      const token = String(req.headers['x-secure-session'] ?? cookie(req.headers.cookie, COOKIE));
       if (route === 'POST /human/login') {
         try {
           const t = sessions.login(String((await readBody(req)).passphrase ?? ''));
@@ -146,7 +146,7 @@ export function startControl(link: Link, port: number, agentKey: string, carried
     }
     const h = (isHuman ? human : agent)[route];
     if (!h) return send(404, { error: 'not found' });
-    if (!isHuman && !same(String(req.headers['x-securee-key'] ?? ''), agentKey)) return send(401, { error: 'wrong key' });
+    if (!isHuman && !same(String(req.headers['x-secure-key'] ?? ''), agentKey)) return send(401, { error: 'wrong key' });
     try {
       const body = req.method === 'POST' ? await readBody(req) : {};
       send(200, (await h(body, url, session)) ?? null);

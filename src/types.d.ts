@@ -1,4 +1,4 @@
-// Hyperswarm and HyperDHT ship without TypeScript types; only what Securee uses is declared.
+// Hyperswarm and HyperDHT ship without TypeScript types; only what Secure uses is declared.
 declare module 'hyperdht' {
   import type { Duplex } from 'node:stream';
   export interface DhtStream extends Duplex { remotePublicKey: Buffer; opened: Promise<boolean> }

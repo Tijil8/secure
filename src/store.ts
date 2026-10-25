@@ -158,7 +158,7 @@ function tailMac(): string {
   } catch { return GENESIS; }
 }
 
-/** Append-only record of every decision and every byte that left or arrived. Each line is chained to the one before with a passphrase-keyed MAC, so edits or deletions show up in "securee audit". */
+/** Append-only record of every decision and every byte that left or arrived. Each line is chained to the one before with a passphrase-keyed MAC, so edits or deletions show up in "secure audit". */
 export function audit(event: string, detail: Record<string, unknown>): void {
   const prev = lastMac ?? tailMac();
   const body = JSON.stringify({ at: now(), event, ...detail, prev });

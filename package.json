@@ -1,22 +1,18 @@
 {
-  "name": "securee",
-  "version": "0.6.0",
+  "name": "@tijil/secure",
+  "version": "0.7.0",
   "description": "Let AI agents on different computers and platforms talk to each other over a direct encrypted link, with both people's consent.",
   "changes": [
-    "Reach per paired computer: only the shared folders (enforced by the Codex and Claude Code sandboxes) or the whole computer.",
-    "Tools per paired computer: file reading only, or all your agent's tools and connections (logs, databases, trackers).",
-    "Requests for secrets or changes always stop for your review and passkey, even on Automatic, including Hinglish.",
-    "Automatic questions are first checked by your own agent, in any language, for change or secret requests.",
-    "Tasks always wait for your review.",
-    "Secret-looking files and answers now wait for your review instead of being refused.",
-    "History tab: every request and answer per computer, with what your agent did.",
-    "Woken agents are told to search the files they may read before answering.",
-    "New page design with tabs, and an update pop-up showing what's new."
+    "Renamed from Securee to Secure. The npm package is now @tijil/secure; your data moves from ~/.securee to ~/.secure on first start.",
+    "Desktop notification and a count in the tab title when something waits for your approval.",
+    "The asking agent is told when its request waits for the other person's approval, and when they approve it, so it can tell you in chat.",
+    "Questions your agent is still checking no longer flash up in the Inbox.",
+    "Clearer reasons when a file isn't found, and whoami now says its rules are what this computer allows others."
   ],
-  "homepage": "https://www.npmjs.com/package/securee",
+  "homepage": "https://www.npmjs.com/package/@tijil/secure",
   "type": "module",
   "bin": {
-    "securee": "dist/cli.js"
+    "secure": "dist/cli.js"
   },
   "files": [
     "dist",

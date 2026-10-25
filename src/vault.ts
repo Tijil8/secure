@@ -1,4 +1,4 @@
-// The passphrase lock: only the person knows it. It encrypts Securee's data on disk (so an agent can't read or forge it) and is the only way to approve anything.
+// The passphrase lock: only the person knows it. It encrypts Secure's data on disk (so an agent can't read or forge it) and is the only way to approve anything.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 
@@ -19,7 +19,7 @@ export function vaultExists(): boolean { return fs.existsSync(file('vault.json')
 
 export function createVault(passphrase: string): void {
   if (passphrase.length < MIN_PASSPHRASE) throw new Error(`Use a passphrase of at least ${MIN_PASSPHRASE} characters.`);
-  if (vaultExists()) throw new Error('This computer already has a Securee passphrase.');
+  if (vaultExists()) throw new Error('This computer already has a Secure passphrase.');
   const salt = crypto.randomBytes(16);
   const k = derive(passphrase, salt);
   const v: VaultFile = { v: 1, salt: salt.toString('hex'), check: checkOf(k) };
@@ -35,7 +35,7 @@ export function passphraseMatches(passphrase: string): boolean {
 }
 
 export function unlock(passphrase: string): void {
-  if (!vaultExists()) throw new Error('No passphrase set on this computer. Run: securee init --name <agent-name>');
+  if (!vaultExists()) throw new Error('No passphrase set on this computer. Run: secure init --name <agent-name>');
   if (!passphraseMatches(passphrase)) throw new Error('Wrong passphrase.');
   const v = JSON.parse(fs.readFileSync(file('vault.json'), 'utf8')) as VaultFile;
   key = derive(passphrase, Buffer.from(v.salt, 'hex'));
@@ -52,7 +52,7 @@ export function useKey(hex: string): void {
 }
 
 function requireKey(): Buffer {
-  if (!key) throw new Error('Securee is locked.');
+  if (!key) throw new Error('Secure is locked.');
   return key;
 }
 
@@ -72,7 +72,7 @@ export function open<T>(name: string, s: Sealed): T {
   try {
     return JSON.parse(Buffer.concat([d.update(Buffer.from(s.data, 'base64')), d.final()]).toString('utf8')) as T;
   } catch {
-    throw new Error(`${name} was changed outside Securee, so it is not trusted. Restore it from a backup or delete it.`);
+    throw new Error(`${name} was changed outside Secure, so it is not trusted. Restore it from a backup or delete it.`);
   }
 }
 

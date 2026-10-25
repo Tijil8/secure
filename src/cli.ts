@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// securee: set up this computer, run the daemon, serve the agent's MCP tools, and approve from the terminal.
+// secure: set up this computer, run the daemon, serve the agent's MCP tools, and approve from the terminal.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { DEFAULT_PORT, ensureHome, file, HOME, readJson, readSettings, requireSettings, writeJson } from './config.js';
+import { DEFAULT_PORT, ensureHome, moveOldHome, file, HOME, readJson, readSettings, requireSettings, writeJson } from './config.js';
 import { loadOrCreateAgentKey, startControl, type Control } from './control.js';
 import { loadOrCreateIdentity, newIdentity } from './identity.js';
 import { Link } from './link.js';
@@ -21,32 +21,32 @@ import { createVault, exportKey, MIN_PASSPHRASE, unlock, useKey, vaultExists } f
 
 const [cmd, ...args] = process.argv.slice(2);
 const CLI = fileURLToPath(import.meta.url);
-const START = runningAs() === 'source' ? `node "${CLI}" start` : 'npx securee start';
+const START = runningAs() === 'source' ? `node "${CLI}" start` : 'npx @tijil/secure start';
 const flag = (name: string) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
 
-const HELP = `securee: let AI agents on different computers talk, with both people's consent.
+const HELP = `secure: let AI agents on different computers talk, with both people's consent.
 
-  securee guide                                    setup steps for an AI agent (it follows them for you)
-  securee start --name <computer-name>             first time: set up, connect your agents, run, open the page
-  securee start                                    every time after: run Securee (keep the window open)
-  securee init --name <name> | daemon              the same in two separate steps
-  securee ui                                       print the approval page address
-  securee pending                                  list what waits for your approval
-  securee deny <id>                                deny one item (asks for your passphrase)
+  secure guide                                    setup steps for an AI agent (it follows them for you)
+  secure start --name <computer-name>             first time: set up, connect your agents, run, open the page
+  secure start                                    every time after: run Secure (keep the window open)
+  secure init --name <name> | daemon              the same in two separate steps
+  secure ui                                       print the approval page address
+  secure pending                                  list what waits for your approval
+  secure deny <id>                                deny one item (asks for your passphrase)
   Approving, sharing folders, rules and wake-up are on the approval page: each needs a passkey touch
   (Touch ID, Windows Hello or your phone), so an agent can't do them even if it knows your passphrase.
-  securee audit                                    check that the audit log was not edited
-  securee rotate-identity                          new key pair for this computer (stop the daemon first; re-pair after)
-  securee id                                       this computer's public key (to allow it on a relay)
-  securee use-relay <relay-key> | off              connect only through a relay: paired peers never see your IP
-  securee relay                                    run a relay (on a server you trust), prints its key
-  securee relay allow <public-key>                 let a computer use this relay
-  securee brain [search words]                     list or search your saved decisions
-  securee mcp                                      MCP server for your agent (stdio)
+  secure audit                                    check that the audit log was not edited
+  secure rotate-identity                          new key pair for this computer (stop the daemon first; re-pair after)
+  secure id                                       this computer's public key (to allow it on a relay)
+  secure use-relay <relay-key> | off              connect only through a relay: paired peers never see your IP
+  secure relay                                    run a relay (on a server you trust), prints its key
+  secure relay allow <public-key>                 let a computer use this relay
+  secure brain [search words]                     list or search your saved decisions
+  secure mcp                                      MCP server for your agent (stdio)
 
 Your passphrase is never saved. Your agent must never know it: type it yourself, don't put it in a file or a prompt.
 
-"securee start" connects Claude Code and Codex for you. For another agent, add a local (stdio) MCP server: securee mcp
+"secure start" connects Claude Code and Codex for you. For another agent, add a local (stdio) MCP server: secure mcp
 Data folder: ${HOME}`;
 
 const readSettingsFile = () => readJson<Record<string, unknown>>('settings.json', {});
@@ -55,27 +55,27 @@ const readSettingsFile = () => readJson<Record<string, unknown>>('settings.json'
 async function human(method: 'GET' | 'POST', p: string, body?: unknown) {
   const { port } = requireSettings();
   const base = `http://127.0.0.1:${port}`;
-  const headers = { 'x-securee-human': '1', 'content-type': 'application/json' };
+  const headers = { 'x-secure-human': '1', 'content-type': 'application/json' };
   const go = async (m: string, q: string, b: unknown, extra: Record<string, string> = {}) => {
     const res = await fetch(`${base}${q}`, { method: m, headers: { ...headers, ...extra }, body: b ? JSON.stringify(b) : undefined })
-      .catch(() => { throw new Error('The daemon is not running. Start it with: securee daemon'); });
+      .catch(() => { throw new Error('The daemon is not running. Start it with: secure daemon'); });
     const json = await res.json() as { error?: string; token?: string };
     if (!res.ok) throw new Error(json.error ?? String(res.status));
     return json;
   };
-  const { token } = await go('POST', '/human/login', { passphrase: await readPassphrase('Securee passphrase: ') });
-  try { return await go(method, p, body, { 'x-securee-session': token! }); } finally { await go('POST', '/human/logout', null, { 'x-securee-session': token! }).catch(() => {}); }
+  const { token } = await go('POST', '/human/login', { passphrase: await readPassphrase('Secure passphrase: ') });
+  try { return await go(method, p, body, { 'x-secure-session': token! }); } finally { await go('POST', '/human/logout', null, { 'x-secure-session': token! }).catch(() => {}); }
 }
 
-/** "npx securee start": the first time, keep this version in ~/.securee/app; after that always run that pinned copy. Updates are approved on the page. */
+/** "npx @tijil/secure start": the first time, keep this version in ~/.secure/app; after that always run that pinned copy. Updates are approved on the page. */
 async function runPinned(): Promise<void> {
   ensureHome();
   const have = installedVersion(), got = currentVersion();
   if (!have) {
-    console.log(`Installing Securee ${got} in ${APP_DIR}…`);
+    console.log(`Installing Secure ${got} in ${APP_DIR}…`);
     installVersion(got);
   } else if (newer(got, have)) {
-    console.log(`Securee ${got} is available (this computer runs ${have}). Install it on the approval page: it needs your passkey.`);
+    console.log(`Secure ${got} is available (this computer runs ${have}). Install it on the approval page: it needs your passkey.`);
   }
   const child = spawn(process.execPath, [appCli(), 'start', ...args], { stdio: 'inherit' });
   for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => child.kill(sig));
@@ -89,7 +89,7 @@ async function setUp(name: string): Promise<void> {
   const port = Number(flag('port') ?? readSettings()?.port ?? DEFAULT_PORT);
   writeJson('settings.json', { ...readSettingsFile(), name, port });
   if (!vaultExists()) {
-    console.error(`Choose a passphrase (at least ${MIN_PASSPHRASE} characters). You type it to start Securee and to sign in to its page.\nType it yourself: your agent must never know it. It can't be recovered, so keep it somewhere safe.`);
+    console.error(`Choose a passphrase (at least ${MIN_PASSPHRASE} characters). You type it to start Secure and to sign in to its page.\nType it yourself: your agent must never know it. It can't be recovered, so keep it somewhere safe.`);
     const pass = await readPassphrase('Passphrase: ');
     if (process.stdin.isTTY && pass !== await readPassphrase('Again: ')) throw new Error('The two passphrases are different.');
     createVault(pass);
@@ -106,11 +106,11 @@ async function runDaemon(settings: NonNullable<ReturnType<typeof readSettings>>,
   const stop = async () => { await link.stop(); process.exit(0); };
   link.on('restart', () => { if (control) void restartInPlace(link, control, stop); });
   control = await startControl(link, settings.port, key, carriedSessions).catch((e: NodeJS.ErrnoException) => {
-    throw new Error(e.code === 'EADDRINUSE' ? `Securee is already running on this computer (port ${settings.port}). Use that window, or close it first.` : e.message);
+    throw new Error(e.code === 'EADDRINUSE' ? `Secure is already running on this computer (port ${settings.port}). Use that window, or close it first.` : e.message);
   });
   await link.start();
   audit('daemon_started', { name: settings.name });
-  console.log(`Securee "${settings.name}" is running${settings.relay ? ' through the relay (peers cannot see your IP)' : ''}.\nApprovals: http://localhost:${settings.port}/ui (passphrase, then a passkey touch for each approval)`);
+  console.log(`Secure "${settings.name}" is running${settings.relay ? ' through the relay (peers cannot see your IP)' : ''}.\nApprovals: http://localhost:${settings.port}/ui (passphrase, then a passkey touch for each approval)`);
   link.on('item', (it) => {
     if (it.status !== 'awaiting_human') return;
     const warn = (it.data?.warnings as string[] | undefined)?.length ? `\n  WARNING: this ${(it.data!.warnings as string[]).join('; ')}` : '';
@@ -122,7 +122,7 @@ async function runDaemon(settings: NonNullable<ReturnType<typeof readSettings>>,
 
 /** After a passkey-approved update: stop, start the new version in this same window, and hand it the unlocked key and page sign-ins over a private channel. */
 async function restartInPlace(link: Link, control: Control, stop: () => Promise<void>): Promise<void> {
-  console.log('\nUpdate installed. Restarting Securee with the new version…');
+  console.log('\nUpdate installed. Restarting Secure with the new version…');
   const handoff = { key: exportKey(), sessions: control.sessions() };
   process.off('SIGINT', stop); process.off('SIGTERM', stop);
   await link.stop();
@@ -136,12 +136,13 @@ async function restartInPlace(link: Link, control: Control, stop: () => Promise<
 
 function takeHandoff(): Promise<{ key: string; sessions: Array<[string, number]> }> {
   return new Promise((resolve, reject) => {
-    if (!process.send) return reject(new Error('--handoff is only used by Securee itself after an update.'));
+    if (!process.send) return reject(new Error('--handoff is only used by Secure itself after an update.'));
     process.once('message', (m) => resolve(m as { key: string; sessions: Array<[string, number]> }));
   });
 }
 
 async function main(): Promise<void> {
+  if (['start', 'init', 'daemon'].includes(cmd)) { const moved = await moveOldHome(); if (moved) console.log(moved); }
   switch (cmd) {
     case 'start': {
       if (runningAs() === 'download') return runPinned();
@@ -152,20 +153,20 @@ async function main(): Promise<void> {
         await setUp(name);
         settings = requireSettings();
       } else {
-        if (!settings) throw new Error('Securee data is incomplete on this computer.');
+        if (!settings) throw new Error('Secure data is incomplete on this computer.');
         if (name && name !== settings.name) console.log(`(This computer is already set up as "${settings.name}"; keeping that name.)`);
-        unlock(await readPassphrase('Securee passphrase: '));
+        unlock(await readPassphrase('Secure passphrase: '));
       }
       if (!args.includes('--no-agents')) for (const line of connectAgents(CLI)) console.log(line);
       await runDaemon(settings!);
       if (!args.includes('--no-open')) openPage(`http://localhost:${settings!.port}/ui`);
-      console.log(`\nKeep this window open: Securee works only while it runs.\nNext time, start it with:  ${START}\nRestart your agent (Claude Code, Codex…) once so it loads the Securee tools.`);
+      console.log(`\nKeep this window open: Secure works only while it runs.\nNext time, start it with:  ${START}\nRestart your agent (Claude Code, Codex…) once so it loads the Secure tools.`);
       return;
     }
     case 'init': {
       const name = flag('name');
       if (!name) throw new Error(`Give this computer a name: ${START} --name my-laptop`);
-      if (vaultExists()) unlock(await readPassphrase('Securee passphrase: '));
+      if (vaultExists()) unlock(await readPassphrase('Secure passphrase: '));
       await setUp(name);
       return;
     }
@@ -177,7 +178,7 @@ async function main(): Promise<void> {
         await runDaemon(settings, h.sessions);
         return;
       }
-      unlock(await readPassphrase('Securee passphrase: '));
+      unlock(await readPassphrase('Secure passphrase: '));
       await runDaemon(settings);
       return;
     }
@@ -192,7 +193,7 @@ async function main(): Promise<void> {
       return;
     }
     case 'deny': {
-      if (!args[0]) throw new Error('Usage: securee deny <id>');
+      if (!args[0]) throw new Error('Usage: secure deny <id>');
       const r = await human('POST', '/human/deny', { id: args[0] }) as unknown as { status: string };
       console.log(`Denied: ${r.status}`);
       return;
@@ -202,12 +203,12 @@ async function main(): Promise<void> {
     case 'unshare':
     case 'rule':
     case 'wake': {
-      console.log(`This needs your passkey (Touch ID, Windows Hello or your phone), so do it on the approval page:\n  http://localhost:${requireSettings().port}/ui\nThe terminal can only list (securee pending) and deny (securee deny <id>).`);
+      console.log(`This needs your passkey (Touch ID, Windows Hello or your phone), so do it on the approval page:\n  http://localhost:${requireSettings().port}/ui\nThe terminal can only list (secure pending) and deny (secure deny <id>).`);
       return;
     }
     case 'audit': {
       requireSettings();
-      unlock(await readPassphrase('Securee passphrase: '));
+      unlock(await readPassphrase('Secure passphrase: '));
       const r = verifyAudit();
       console.log(r.brokenAt === null ? `Audit log intact: ${r.lines} lines.` : `Audit log was edited: line ${r.brokenAt} of ${r.lines} (${r.reason}).`);
       if (r.brokenAt !== null) process.exitCode = 2;
@@ -216,7 +217,7 @@ async function main(): Promise<void> {
     case 'rotate-identity': {
       const settings = requireSettings();
       if (await fetch(`http://127.0.0.1:${settings.port}/ui`).then(() => true, () => false)) throw new Error('Stop the daemon first.');
-      unlock(await readPassphrase('Securee passphrase: '));
+      unlock(await readPassphrase('Secure passphrase: '));
       const store = new Store(settings.limits.maxItems);
       const before = store.peers.length;
       const kp = newIdentity();
@@ -229,13 +230,13 @@ async function main(): Promise<void> {
     }
     case 'id': {
       requireSettings();
-      unlock(await readPassphrase('Securee passphrase: '));
+      unlock(await readPassphrase('Secure passphrase: '));
       console.log(loadOrCreateIdentity().publicKey.toString('hex'));
       return;
     }
     case 'use-relay': {
-      if (!args[0]) throw new Error('Usage: securee use-relay <relay-key>   or   securee use-relay off');
-      if (args[0] !== 'off' && !/^[0-9a-f]{64}$/.test(args[0])) throw new Error('A relay key is 64 hex characters, printed by "securee relay".');
+      if (!args[0]) throw new Error('Usage: secure use-relay <relay-key>   or   secure use-relay off');
+      if (args[0] !== 'off' && !/^[0-9a-f]{64}$/.test(args[0])) throw new Error('A relay key is 64 hex characters, printed by "secure relay".');
       writeJson('settings.json', { ...readSettingsFile(), relay: args[0] === 'off' ? null : args[0] });
       console.log(args[0] === 'off' ? 'Direct connections again: paired peers can see your IP. Restart the daemon.' : 'This computer now connects only through that relay. Restart the daemon, and set the same relay on the other computer.');
       return;
@@ -244,7 +245,7 @@ async function main(): Promise<void> {
       ensureHome();
       const allowed = () => new Set(readJson<string[]>('relay-allow.json', []));
       if (args[0] === 'allow') {
-        if (!/^[0-9a-f]{64}$/.test(args[1] ?? '')) throw new Error('Usage: securee relay allow <public-key>   (the key "securee id" prints on that computer)');
+        if (!/^[0-9a-f]{64}$/.test(args[1] ?? '')) throw new Error('Usage: secure relay allow <public-key>   (the key "secure id" prints on that computer)');
         writeJson('relay-allow.json', [...new Set([...allowed(), args[1]])]);
         console.log(`Allowed ${args[1].slice(0, 16)}…. ${allowed().size} computer(s) may use this relay.`);
         return;
@@ -253,7 +254,7 @@ async function main(): Promise<void> {
       const kp = saved ? { publicKey: Buffer.from(saved.publicKey, 'hex'), secretKey: Buffer.from(saved.secretKey, 'hex') } : HyperDHT.keyPair();
       if (!saved) writeJson('relay-key.json', { publicKey: kp.publicKey.toString('hex'), secretKey: kp.secretKey.toString('hex') });
       const stop = await runRelay(kp, allowed, (m) => console.log(`${new Date().toISOString()} ${m}`));
-      console.log(`Securee relay running.\nRelay key: ${kp.publicKey.toString('hex')}\nOn each computer: securee use-relay ${kp.publicKey.toString('hex')}\nAllowed computers: ${allowed().size} (add with: securee relay allow <key>)`);
+      console.log(`Secure relay running.\nRelay key: ${kp.publicKey.toString('hex')}\nOn each computer: secure use-relay ${kp.publicKey.toString('hex')}\nAllowed computers: ${allowed().size} (add with: secure relay allow <key>)`);
       const end = async () => { await stop(); process.exit(0); };
       process.on('SIGINT', end); process.on('SIGTERM', end);
       return;
@@ -261,7 +262,7 @@ async function main(): Promise<void> {
     case 'brain': {
       const { port } = requireSettings();
       const key = fs.readFileSync(file('agent.key'), 'utf8').trim();
-      const r = await fetch(`http://127.0.0.1:${port}/agent/brain?q=${encodeURIComponent(args.join(' '))}`, { headers: { 'x-securee-key': key } }).then((x) => x.json()) as Array<{ title: string; decision: string; sources: string[]; shared: boolean }>;
+      const r = await fetch(`http://127.0.0.1:${port}/agent/brain?q=${encodeURIComponent(args.join(' '))}`, { headers: { 'x-secure-key': key } }).then((x) => x.json()) as Array<{ title: string; decision: string; sources: string[]; shared: boolean }>;
       if (!r.length) console.log('No decisions found.');
       for (const d of r) console.log(`${d.shared ? '[shared] ' : '[private]'} ${d.title}\n  ${d.decision}\n  sources: ${d.sources.join(', ') || 'none'}`);
       return;

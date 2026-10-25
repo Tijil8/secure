@@ -1,4 +1,4 @@
-// The messages two Securee daemons exchange inside the encrypted connection.
+// The messages two Secure daemons exchange inside the encrypted connection.
 import { z } from 'zod';
 
 export const MAX_LINE_BYTES = 1_000_000;
@@ -31,6 +31,8 @@ export const Message = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ask'), id, text }),
   z.object({ type: z.literal('reply'), id, inReplyTo: id, text, sources: sources.optional() }),
   z.object({ type: z.literal('refused'), inReplyTo: id, reason: z.string().max(500) }),
+  // where a request stands on the other computer: waiting for its person, or approved by them
+  z.object({ type: z.literal('status'), inReplyTo: id, state: z.enum(['held', 'approved']) }),
   // files: a request names a path inside a folder the owner shared; the owner's human approves before bytes move
   z.object({ type: z.literal('file_request'), id, path: z.string().max(1000), reason: z.string().max(2000) }),
   z.object({ type: z.literal('file_start'), id, inReplyTo: id.optional(), name: z.string().max(255), bytes: z.number().int().nonnegative(), sha256, note: z.string().max(2000) }),

@@ -26,7 +26,7 @@ export class Passkeys {
   /** The first passkey can be added after signing in; later ones only through a touch of an existing one. */
   async registerOptions(session: string, viaTouch = false) {
     if (this.keys.length && !viaTouch) throw new Error('A passkey is already set up. Adding another needs a touch of the existing one.');
-    const options = await generateRegistrationOptions({ rpName: 'Securee', rpID: RP_ID, userName: 'securee', attestationType: 'none',
+    const options = await generateRegistrationOptions({ rpName: 'Secure', rpID: RP_ID, userName: 'secure', attestationType: 'none',
       excludeCredentials: this.keys.map((k) => ({ id: k.id, transports: k.transports })), authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' } });
     const id = this.hold({ session, challenge: options.challenge, expires: Date.now() + TTL_MS, kind: 'register' });
     return { id, options };

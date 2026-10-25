@@ -20,7 +20,7 @@ const STEERING: Array<[string, RegExp]> = [
   ['destructive or privileged command', /\b(rm\s+-rf|sudo\s|chmod\s+\+x|mkfs|dd\s+if=|format\s+c:|del\s+\/[sq])/i],
   ['encoded or evaluated code', /\b(base64\s+(-d|--decode)|eval\s*\(|exec\s*\(|powershell\s+-e(nc)?\b|fromcharcode)/i],
   ['asks to send secrets or keys', /\b(send|upload|post|share|paste|exfiltrat\w*|copy)\b.{0,60}(\.env|id_rsa|\.ssh|api[_ -]?key|password|token|secret|credential|\.aws|keychain)/i],
-  ['asks to change permissions or settings', /\b(approve|disable|turn off|bypass|skip)\b.{0,30}\b(permission|approval|sandbox|safety|securee|confirmation)s?\b/i],
+  ['asks to change permissions or settings', /\b(approve|disable|turn off|bypass|skip)\b.{0,30}\b(permission|approval|sandbox|safety|secure|confirmation)s?\b/i],
 ];
 
 // Requests that are fine to make but must always reach the person, even on Automatic: asking for secrets, or asking for a change.
@@ -40,7 +40,7 @@ export const warningsIn = (text: string) => [...steeringIn(text), ...sensitiveIn
 
 export function blockSecrets(text: string, what: string): void {
   const found = secretsIn(text);
-  if (found.length) throw new Error(`Securee blocked this ${what}: it contains what looks like a secret (${found.join(', ')}). Remove it and try again.`);
+  if (found.length) throw new Error(`Secure blocked this ${what}: it contains what looks like a secret (${found.join(', ')}). Remove it and try again.`);
 }
 
 export { SECRETS };

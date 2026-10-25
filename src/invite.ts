@@ -34,7 +34,7 @@ export function encodeInvite(publicKey: string, secret: string, relay: string | 
 
 export function decodeInvite(code: string): { publicKey: string; secret: string; relay: string | null } {
   const c = code.trim().toLowerCase().replace(/\s+/g, '');
-  if (!c.startsWith(PREFIX)) throw new Error('That is not a Securee invite code (it should start with "sec1-").');
+  if (!c.startsWith(PREFIX)) throw new Error('That is not a Secure invite code (it should start with "sec1-").');
   const raw = unbase32(c.slice(PREFIX.length));
   if (raw.length !== 48 && raw.length !== 80) throw new Error('This invite code is incomplete.');
   return { publicKey: raw.subarray(0, 32).toString('hex'), secret: raw.subarray(32, 48).toString('hex'), relay: raw.length === 80 ? raw.subarray(48).toString('hex') : null };

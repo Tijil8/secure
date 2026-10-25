@@ -1,4 +1,4 @@
-// One-command setup helpers: connect Securee to the agents installed on this computer, and open the approval page.
+// One-command setup helpers: connect Secure to the agents installed on this computer, and open the approval page.
 import { spawn, spawnSync } from 'node:child_process';
 
 import { findAgent } from './agents.js';
@@ -12,18 +12,19 @@ function run(cmd: string, args: string[]): { ok: boolean; out: string } {
   return { ok: r.status === 0, out: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() };
 }
 
-/** Adds (or refreshes) the securee MCP server in every agent CLI found. Uses this node and this file's full path, so desktop apps without node on PATH work too. */
+/** Adds (or refreshes) the secure MCP server, removing the old "securee" one, in every agent CLI found. Uses this node and this file's full path, so desktop apps without node on PATH work too. */
 export function connectAgents(cliPath: string): string[] {
   const server = [process.execPath, cliPath, 'mcp'];
   const report: string[] = [];
   const agents: Array<[string, 'claude' | 'codex', string[], string[]]> = [
-    ['Claude Code', 'claude', ['mcp', 'remove', '--scope', 'user', 'securee'], ['mcp', 'add', '--scope', 'user', 'securee', '--', ...server]],
-    ['Codex', 'codex', ['mcp', 'remove', 'securee'], ['mcp', 'add', 'securee', '--', ...server]],
+    ['Claude Code', 'claude', ['mcp', 'remove', '--scope', 'user', 'secure'], ['mcp', 'add', '--scope', 'user', 'secure', '--', ...server]],
+    ['Codex', 'codex', ['mcp', 'remove', 'secure'], ['mcp', 'add', 'secure', '--', ...server]],
   ];
   for (const [name, agent, remove, add] of agents) {
     const cmd = findAgent(agent);
     if (!cmd) continue;
     run(cmd, remove);
+    run(cmd, remove.map((x) => x === 'secure' ? 'securee' : x));
     const r = run(cmd, add);
     report.push(r.ok ? `${name}: connected` : `${name}: could not connect (${r.out.split('\n')[0]})`);
   }

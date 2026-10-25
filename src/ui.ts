@@ -2,7 +2,7 @@
 export function approvalPage(): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Securee</title>
+<title>Secure</title>
 <style>
 :root{--bg:#fafafa;--surface:#fff;--sunk:#f4f4f5;--ink:#0a0a0a;--ink2:#3f3f46;--muted:#71717a;--line:#e4e4e7;--line2:#d4d4d8;--inv:#0a0a0a;--inv-ink:#fafafa;--ok:#16a34a;--bad:#dc2626;--bad-soft:#fef2f2;--warn:#b45309;--warn-soft:#fffbeb;--ring:rgba(10,10,10,.08);--shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px -12px rgba(0,0,0,.08)}
 @media (prefers-color-scheme:dark){:root{--bg:#09090b;--surface:#0f0f11;--sunk:#18181b;--ink:#fafafa;--ink2:#d4d4d8;--muted:#a1a1aa;--line:#27272a;--line2:#3f3f46;--inv:#fafafa;--inv-ink:#09090b;--ok:#4ade80;--bad:#f87171;--bad-soft:#1f1315;--warn:#fbbf24;--warn-soft:#1c1708;--ring:rgba(255,255,255,.08);--shadow:none;color-scheme:dark}}
@@ -77,14 +77,14 @@ dialog::backdrop{background:rgba(0,0,0,.45);backdrop-filter:blur(3px)}
 @keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
 .kbd{font:11px ui-monospace,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 5px;color:var(--muted)}
 </style></head><body><main>
-<div class="gate" id="signin-wrap"><form id="signin" class="card" hidden><div class="mark">${lock()}</div><h2>Sign in to Securee</h2><p class="muted">Type your passphrase. Your agent never knows it, so only you can approve.</p>
-<input id="pass" type="password" autocomplete="current-password" aria-label="Securee passphrase" placeholder="Passphrase"><button class="primary" type="submit">Sign in</button><p id="signin-err" class="warn" hidden></p></form>
+<div class="gate" id="signin-wrap"><form id="signin" class="card" hidden><div class="mark">${lock()}</div><h2>Sign in to Secure</h2><p class="muted">Type your passphrase. Your agent never knows it, so only you can approve.</p>
+<input id="pass" type="password" autocomplete="current-password" aria-label="Secure passphrase" placeholder="Passphrase"><button class="primary" type="submit">Sign in</button><p id="signin-err" class="warn" hidden></p></form>
 <div id="setup" class="card" hidden><div class="mark">${lock()}</div><h2>Set up your passkey</h2>
 <p class="muted">Every approval needs a touch of your passkey: Touch ID on a Mac, Windows Hello on a PC, or your phone. Your agent can't touch it, so it can't approve anything, even if it learns your passphrase.</p>
 <button class="primary" id="pk-setup">Set up passkey</button><p id="pk-err" class="warn" hidden></p></div></div>
 
 <div id="app" hidden>
-<header class="top"><div class="bar"><div class="mark">${lock()}</div><h1 id="me">Securee</h1><span class="pill" id="online"><span class="dot"></span><span>No computers</span></span><span class="grow"></span>
+<header class="top"><div class="bar"><div class="mark">${lock()}</div><h1 id="me">Secure</h1><span class="pill" id="online"><span class="dot"></span><span>No computers</span></span><span class="grow"></span>
 <button class="ghost" id="update-open" hidden>Update available</button><button class="ghost" id="out">Sign out</button></div>
 <nav class="tabs" role="tablist"><button role="tab" data-tab="inbox" aria-selected="true">Inbox<span class="count" id="pending-count"></span></button><button role="tab" data-tab="computers">Computers</button><button role="tab" data-tab="history">History</button><button role="tab" data-tab="brain">Brain</button><button role="tab" data-tab="settings">Settings</button></nav>
 <div class="beam"></div></header>
@@ -121,7 +121,7 @@ dialog::backdrop{background:rgba(0,0,0,.45);backdrop-filter:blur(3px)}
 <div class="row"><span class="grow"></span><button class="ghost" id="dlg-close">Later</button><button class="primary" id="dlg-install">Install with passkey</button></div></div></dialog>
 <script>
 const NL = String.fromCharCode(10);
-const api = (p, body) => fetch(p, { method: body ? 'POST' : 'GET', credentials: 'same-origin', headers: { 'x-securee-human': '1', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then(r => r.json());
+const api = (p, body) => fetch(p, { method: body ? 'POST' : 'GET', credentials: 'same-origin', headers: { 'x-secure-human': '1', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then(r => r.json());
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = document.createElement(tag); Object.assign(e, props); for (const k of kids) if (k != null) e.append(k); return e; };
 const signin = $('signin'), app = $('app');
@@ -132,8 +132,8 @@ $('out').onclick = () => api('/human/logout', {}).then(load);
 
 // Tabs
 let tab = 'inbox';
-try { tab = localStorage.getItem('securee-tab') || 'inbox'; } catch (e) {}
-function show(t) { tab = t; try { localStorage.setItem('securee-tab', t); } catch (e) {} for (const b of document.querySelectorAll('nav.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === t)); for (const s of document.querySelectorAll('[data-page]')) s.hidden = s.dataset.page !== t; if (t === 'history') loadHistory(); }
+try { tab = localStorage.getItem('secure-tab') || 'inbox'; } catch (e) {}
+function show(t) { tab = t; try { localStorage.setItem('secure-tab', t); } catch (e) {} for (const b of document.querySelectorAll('nav.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === t)); for (const s of document.querySelectorAll('[data-page]')) s.hidden = s.dataset.page !== t; if (t === 'history') loadHistory(); }
 for (const b of document.querySelectorAll('nav.tabs button')) b.onclick = () => show(b.dataset.tab);
 
 // Passkeys: the server fixes exactly what will happen, then your touch confirms it.
@@ -172,7 +172,7 @@ $('audit-check').onclick = () => api('/human/audit').then(r => { $('audit').text
 const dlg = $('update-dlg');
 function openUpdate() {
   const u = lastState.update_available; if (!u) return;
-  $('dlg-title').textContent = 'Securee ' + u.latest; $('dlg-sub').textContent = 'You have ' + u.current + '. Nothing installs without your passkey.';
+  $('dlg-title').textContent = 'Secure ' + u.latest; $('dlg-sub').textContent = 'You have ' + u.current + '. Nothing installs without your passkey.';
   $('dlg-notes').replaceChildren(...(u.notes && u.notes.length ? u.notes : ['See the code changes for details.']).map(n => el('li', { textContent: n })));
   $('dlg-link').href = u.changes; $('dlg-progress').hidden = true; showErr('dlg-err', ''); $('dlg-install').disabled = false; $('dlg-close').textContent = 'Later';
   if (!dlg.open) dlg.showModal();
@@ -187,10 +187,10 @@ $('dlg-install').onclick = async () => {
   setTimeout(() => { if (!$('dlg-progress').hidden && !restarting) $('dlg-step').textContent = 'Downloading and installing ' + v + '…'; }, 1500);
   const r = await p;
   if (r.error) { $('dlg-progress').hidden = true; showErr('dlg-err', r.error); $('dlg-install').disabled = false; return; }
-  restarting = true; $('dlg-step').textContent = 'Installed. Restarting Securee in this window…'; $('dlg-close').textContent = 'Close';
+  restarting = true; $('dlg-step').textContent = 'Installed. Restarting Secure in this window…'; $('dlg-close').textContent = 'Close';
 };
 setInterval(() => { if (restarting) api('/human/state').then((s) => { if (s.version && s.version !== lastState.version) { $('dlg-step').textContent = 'Done. Reloading…'; setTimeout(() => location.reload(), 600); } }, () => {}); }, 1500);
-$('update-check').onclick = () => { const v = $('version'); v.textContent = 'Checking npm…'; api('/human/check-update', {}).then((r) => { if (r.update_available) { lastState.update_available = r.update_available; v.textContent = 'Securee ' + r.update_available.latest + ' is available.'; openUpdate(); } else v.textContent = 'You have the latest version (' + (lastState.version || '') + ').'; load(); }, () => { v.textContent = 'Could not reach npm. Try again later.'; }); };
+$('update-check').onclick = () => { const v = $('version'); v.textContent = 'Checking npm…'; api('/human/check-update', {}).then((r) => { if (r.update_available) { lastState.update_available = r.update_available; v.textContent = 'Secure ' + r.update_available.latest + ' is available.'; openUpdate(); } else v.textContent = 'You have the latest version (' + (lastState.version || '') + ').'; load(); }, () => { v.textContent = 'Could not reach npm. Try again later.'; }); };
 
 // Wake
 $('wake-preset').onchange = (e) => { $('wake-line').hidden = e.target.value !== 'custom'; };
@@ -227,12 +227,11 @@ function pendingCard(i) {
     : 'This reaches your agent as a request from another computer, never as your instruction.';
   const yes = i.kind === 'pair' ? (i.direction === 'out' ? 'Join' : 'Pair') : i.kind === 'file' && i.direction === 'in' ? 'Give it to my agent' : i.direction === 'in' && ['reply', 'task_update', 'brain_result'].includes(i.kind) ? 'Let my agent read it' : i.kind === 'task' ? 'Approve task' : i.kind === 'brain_query' ? 'Allow search' : i.direction === 'out' ? 'Send' : 'Let my agent answer';
   const warnings = d.warnings || [];
-  const ok = el('button', { className: 'primary', textContent: yes + ' · passkey', onclick: () => act('approve', { id: i.id }).then((r) => { if (r && !r.error) { toast('Approved.'); if (i.direction === 'in' && (i.kind === 'ask' || i.kind === 'task') && !lastState.wake) toast('Your agent is not woken automatically: tell it "check Securee".'); } load(); }) });
+  const ok = el('button', { className: 'primary', textContent: yes + ' · passkey', onclick: () => act('approve', { id: i.id }).then((r) => { if (r && !r.error) { toast('Approved.'); if (i.direction === 'in' && (i.kind === 'ask' || i.kind === 'task') && !lastState.wake) toast('Your agent is not woken automatically: tell it "check Secure".'); } load(); }) });
   const checks = [];
   if (i.kind === 'pair') { ok.disabled = true; const c = el('input', { type: 'checkbox', onchange: () => { ok.disabled = !c.checked; } }); checks.push(el('label', { className: 'row small' }, c, 'I compared the safety number with the other person and it matches')); }
   if (warnings.length) { ok.disabled = true; const c = el('input', { type: 'checkbox', onchange: () => { ok.disabled = !c.checked; } }); checks.push(el('label', { className: 'row small' }, c, 'I reviewed it and want to go ahead')); }
   return el('div', { className: 'card ' + (warnings.length ? 'alert' : 'hold') }, el('div', { className: 'title', textContent: head }),
-    d.checking ? el('p', { className: 'info', textContent: 'Your agent is checking whether this asks for a change or a secret. You can also decide now.' }) : null,
     ...warnings.map(w => el('p', { className: 'warn', textContent: 'This ' + w + '. It needs your review.' })),
     el('pre', { textContent: bodyOf(i) }), el('p', { className: 'muted small', textContent: note }), ...checks,
     el('div', { className: 'row' }, ok, el('button', { className: 'danger', textContent: 'Deny', onclick: () => api('/human/deny', { id: i.id }).then(load) })));
@@ -262,7 +261,7 @@ function peerCard(p) {
       el('div', { className: 'what' }, el('span', { textContent: t }), el('span', { className: 'muted small', textContent: help })),
       seg(k === 'tasks' ? [['ask', 'Ask me'], ['never', 'Never']] : [['auto', 'Automatic'], ['ask', 'Ask me'], ['never', 'Never']], p.permissions[k], setRule(k)))))),
     el('div', {}, el('p', { className: 'sub', textContent: 'Your agent\\'s reach for ' + p.name }), el('div', { className: 'rules' },
-      el('div', { className: 'rule' }, el('div', { className: 'what' }, el('span', { textContent: 'What it may read' }), el('span', { className: 'muted small', textContent: p.reach === 'computer' ? 'Any file on this computer, except Securee\\'s own keys.' : 'Only the folders below. Other folders are blocked by the agent\\'s sandbox.' })),
+      el('div', { className: 'rule' }, el('div', { className: 'what' }, el('span', { textContent: 'What it may read' }), el('span', { className: 'muted small', textContent: p.reach === 'computer' ? 'Any file on this computer, except Secure\\'s own keys.' : 'Only the folders below. Other folders are blocked by the agent\\'s sandbox.' })),
         seg([['folders', 'Shared folders'], ['computer', 'Whole computer']], p.reach, (v) => setAccess(v, p.tools))),
       el('div', { className: 'rule' }, el('div', { className: 'what' }, el('span', { textContent: 'Tools it may use' }), el('span', { className: 'muted small', textContent: p.tools === 'all' ? 'All its tools and connections (logs, databases, trackers) to answer.' : 'File reading only.' })),
         seg([['files', 'Files only'], ['all', 'All its tools']], p.tools, (v) => setAccess(p.reach, v))))),
@@ -274,7 +273,7 @@ function peerCard(p) {
 function histRow(i) {
   const d = i.data || {};
   const sum = el('span', { className: 'sum' }, el('strong', { textContent: (LABEL[i.kind] || i.kind) + ' ' }), el('span', { className: 'muted', textContent: (i.direction === 'in' ? 'from ' : 'to ') + i.peerName + ' · ' + i.text.split(NL)[0].slice(0, 140) }));
-  const row = el('div', { className: 'hrow', tabIndex: 0, role: 'button' }, el('span', { className: 't', textContent: new Date(i.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }), el('span', { className: 'arrow', textContent: i.direction === 'in' ? '↓' : '↑', title: i.direction === 'in' ? 'Received' : 'Sent' }), sum, el('span', { className: 'status ' + i.status, textContent: i.status.replace('_', ' ') }));
+  const row = el('div', { className: 'hrow', tabIndex: 0, role: 'button' }, el('span', { className: 't', textContent: new Date(i.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }), el('span', { className: 'arrow', textContent: i.direction === 'in' ? '↓' : '↑', title: i.direction === 'in' ? 'Received' : 'Sent' }), sum, el('span', { className: 'status ' + (d.remote === 'held' && i.status === 'sent' ? 'awaiting_human' : i.status), textContent: i.status === 'sent' && d.remote ? (d.remote === 'held' ? 'waiting for them' : 'approved by them') : i.status.replace('_', ' ') }));
   const detail = el('div', { className: 'detail', hidden: true });
   const open = () => {
     if (!detail.hidden) { detail.hidden = true; return; }
@@ -309,7 +308,7 @@ async function load(force) {
   if (s.error) { if (s.error !== 'signin') showErr('signin-err', s.error); return; }
   lastState = s;
   $('pk-count').textContent = s.passkeys + ' passkey(s). Adding another needs a touch of an existing one.';
-  const vEl = $('version'); if (!/Checking|available|latest|reach/.test(vEl.textContent)) vEl.textContent = 'This computer runs Securee ' + s.version + '. New versions install only with your passkey.';
+  const vEl = $('version'); if (!/Checking|available|latest|reach/.test(vEl.textContent)) vEl.textContent = 'This computer runs Secure ' + s.version + '. New versions install only with your passkey.';
   $('update-open').hidden = !s.update_available;
   if (s.update_available && announced !== s.update_available.latest) { announced = s.update_available.latest; $('update-open').textContent = 'Update to ' + announced; }
   const on = s.peers.filter(p => p.online).length;
@@ -317,15 +316,18 @@ async function load(force) {
   $('me').textContent = s.name;
   const wl = $('wake-last'); wl.hidden = !s.wakeLast;
   if (s.wakeLast) { wl.textContent = 'Last run ' + new Date(s.wakeLast.at).toLocaleTimeString() + ': ' + s.wakeLast.message; wl.style.color = s.wakeLast.ok ? '' : 'var(--bad)'; }
-  $('wake').textContent = s.wake ? 'Wakes ' + s.wake + '.' : 'Off. Approved requests wait until you tell your agent "check Securee".';
+  $('wake').textContent = s.wake ? 'Wakes ' + s.wake + '.' : 'Off. Approved requests wait until you tell your agent "check Secure".';
   if (document.activeElement !== $('wake-preset') && document.activeElement !== $('wake-cwd') && !$('wake-cwd').value && s.wakePreset) $('wake-preset').value = s.wakePreset;
   // Redraw only what changed, so a half-read card or a typed path isn't reset every refresh.
-  const sig = JSON.stringify(s.pending.map(i => [i.id, i.status, (i.data || {}).checking, ((i.data || {}).warnings || []).length]));
-  $('pending-count').textContent = s.pending.length || '';
-  if (sig !== pendingSig) { pendingSig = sig; $('pending').replaceChildren(...(s.pending.length ? s.pending.map(pendingCard) : [el('p', { className: 'empty', textContent: 'Nothing waiting. New requests appear here.' })])); }
+  // Questions your agent is still checking stay out of the Inbox; they show up only if they need you.
+  const waiting = s.pending.filter(i => !(i.data || {}).checking), checking = s.pending.length - waiting.length;
+  const sig = JSON.stringify([checking, waiting.map(i => [i.id, i.status, ((i.data || {}).warnings || []).length])]);
+  $('pending-count').textContent = waiting.length || '';
+  document.title = (waiting.length ? '(' + waiting.length + ') ' : '') + 'Secure';
+  if (sig !== pendingSig) { pendingSig = sig; $('pending').replaceChildren(...(checking ? [el('p', { className: 'muted', textContent: 'Your agent is checking ' + (checking === 1 ? '1 question' : checking + ' questions') + ' for change or secret requests…' })] : []), ...(waiting.length ? waiting.map(pendingCard) : [el('p', { className: 'empty', textContent: 'Nothing waiting. New requests appear here.' })])); }
   const busy = document.activeElement && document.activeElement.tagName === 'INPUT' && document.activeElement.value;
   const psig = JSON.stringify(s.peers);
-  if ((psig !== peersSig || force) && !busy) { peersSig = psig; $('peers').replaceChildren(...(s.peers.length ? s.peers.map(peerCard) : [el('p', { className: 'empty', textContent: 'No paired computers yet. Ask your agent to "create a Securee invite".' })])); }
+  if ((psig !== peersSig || force) && !busy) { peersSig = psig; $('peers').replaceChildren(...(s.peers.length ? s.peers.map(peerCard) : [el('p', { className: 'empty', textContent: 'No paired computers yet. Ask your agent to "create a Secure invite".' })])); }
   const hp = $('hist-peer'); if (hp.options.length !== s.peers.length + 1) { const v = hp.value; hp.replaceChildren(el('option', { value: '', textContent: 'All computers' }), ...s.peers.map(p => el('option', { value: p.name, textContent: p.name }))); hp.value = v; }
   const bsig = JSON.stringify(s.decisionsList);
   if (bsig !== brainSig) { brainSig = bsig; $('brain').replaceChildren(...brainCards(s.decisionsList)); }
