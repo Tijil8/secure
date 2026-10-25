@@ -475,11 +475,17 @@ export class Link extends EventEmitter<{ item: [Item] }> {
         return;
       }
       case 'file_start': {
-        if (exists(msg.id) || msg.bytes > this.settings.maxFileBytes) return;
+        if (exists(msg.id)) return;
+        if (msg.bytes > this.settings.maxFileBytes) return refuse(msg.id, `The file is bigger than that computer accepts (${Math.round(this.settings.maxFileBytes / 1048576)} MB).`);
         if (!msg.inReplyTo && full()) return;
         if (msg.inReplyTo && !mineOut(msg.inReplyTo, 'file_request')) return;
         const dir = path.join(file('received'), known.name.replace(/[^a-z0-9-]/gi, '_'));
         fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+        const disk = fs.statfsSync(dir);
+        if (disk.bavail * disk.bsize - msg.bytes < this.settings.limits.minFreeDiskMB * 1048576) {
+          audit('file_refused_disk', { id: msg.id, peer, bytes: msg.bytes });
+          return refuse(msg.id, 'That computer does not have enough free disk space for this file.');
+        }
         const dest = uniquePath(dir, path.basename(msg.name).replace(/[^\w.\- ]/g, '_') || 'file');
         const tmp = `${dest}.part`;
         const it = this.store.addItem({ id: msg.id, kind: 'file', direction: 'in', peer, peerName: known.name, text: `${path.basename(dest)} (${(msg.bytes / 1024).toFixed(1)} KB)${msg.note ? ` · ${msg.note}` : ''}`, inReplyTo: msg.inReplyTo, status: 'queued', note: 'receiving', data: { name: msg.name, bytes: msg.bytes, sha256: msg.sha256, ...hold(msg.note) } });

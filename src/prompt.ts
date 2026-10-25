@@ -1,4 +1,4 @@
-// Reads the passphrase from the person: hidden typing on a terminal, or one line from stdin when piped.
+// Reads the passphrase from the person: a * per character on a terminal (paste works), or one line from stdin when piped.
 import readline from 'node:readline';
 
 export function readPassphrase(question: string): Promise<string> {
@@ -20,7 +20,9 @@ export function readPassphrase(question: string): Promise<string> {
       for (const c of ch) {
         if (c === '\r' || c === '\n') { stdin.setRawMode(false); stdin.pause(); stdin.off('data', onData); process.stderr.write('\n'); return resolve(value); }
         if (c === '\u0003') { process.stderr.write('\n'); process.exit(130); }
-        if (c === '\u007f' || c === '\b') value = value.slice(0, -1); else value += c;
+        if (c === '\u007f' || c === '\b') { if (value) { value = value.slice(0, -1); process.stderr.write('\b \b'); } continue; }
+        if (c < ' ') continue;
+        value += c; process.stderr.write('*');
       }
     };
     stdin.on('data', onData);
