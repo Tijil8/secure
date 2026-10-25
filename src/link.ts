@@ -42,7 +42,7 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
   constructor(readonly settings: Settings) {
     super();
     this.store = new Store(settings.limits.maxItems);
-    this.waker = new Waker(readWake());
+    this.waker = new Waker(readWake(), (it) => this.store.items.some((i) => i.direction === 'out' && i.inReplyTo === it.id));
     this.net = new Net(this.keys, (pk) => this.mayConnect(pk), { relay: settings.relay, mustDial: (pk) => this.store.joins.some((j) => j.publicKey === pk && j.approved) });
     this.net.on('message', (peer, msg) => this.onMessage(peer, msg));
     this.net.on('online', (peer) => this.onOnline(peer));

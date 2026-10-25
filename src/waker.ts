@@ -27,8 +27,10 @@ export function presetWake(preset: 'claude' | 'codex', cwd: string, allowCommand
   const bin = findAgent(preset);
   if (!bin) throw new Error(`${preset === 'codex' ? 'Codex' : 'Claude Code'} was not found on this computer. Install its command-line tool, or choose "Other agent" and type the command.`);
   if (preset === 'codex') {
-    return { preset, cwd, timeoutMinutes, question: { command: bin, args: ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '-'] },
-      task: { command: bin, args: ['exec', '--skip-git-repo-check', '--sandbox', allowCommands ? 'workspace-write' : 'read-only', '-'] } };
+    // codex exec cannot ask anyone, so the Securee tools must be pre-approved for this run only.
+    const base = ['exec', '-c', 'mcp_servers.securee.default_tools_approval_mode=approve', '--skip-git-repo-check', '--sandbox'];
+    return { preset, cwd, timeoutMinutes, question: { command: bin, args: [...base, 'read-only', '-'] },
+      task: { command: bin, args: [...base, allowCommands ? 'workspace-write' : 'read-only', '-'] } };
   }
   const deny = (tools: string[]) => ['--disallowedTools', ...['Bash', 'Edit', 'Write', 'WebFetch', 'WebSearch', 'NotebookEdit'].filter((t) => !tools.includes(t))];
   const taskTools = allowCommands ? [...TASK, 'Bash'] : TASK;
@@ -55,7 +57,7 @@ export class Waker {
   private busy = false;
   last: WakeResult | null = null;
 
-  constructor(private wake: Wake | null) {}
+  constructor(private wake: Wake | null, private answered: (it: Item) => boolean = () => true) {}
 
   set(w: Wake | null): void { this.wake = w; }
 
@@ -72,7 +74,9 @@ export class Waker {
     const it = this.queue.shift();
     if (!it) return;
     this.busy = true;
-    const run = it.kind === 'task' ? w.task : w.question;
+    // Presets are rebuilt each time, so a fix in a newer Securee applies to a wake saved by an older one.
+    const live = w.preset === 'custom' ? w : (() => { try { return presetWake(w.preset, w.cwd, w.task.args.some((a) => a === 'workspace-write' || a === 'Bash')); } catch { return w; } })();
+    const run = it.kind === 'task' ? live.task : live.question;
     const log = fs.openSync(file('wake.log'), 'a', 0o600);
     fs.writeSync(log, `\n--- ${new Date().toISOString()} wake for ${it.kind} ${it.id}: ${run.command} ${run.args.join(' ')}\n`);
     audit('wake_started', { id: it.id, kind: it.kind, preset: w.preset, command: run.command });
@@ -88,9 +92,12 @@ export class Waker {
     });
     fs.closeSync(log);
     audit('wake_finished', { id: it.id, exitCode: code });
-    const ok = code === 0;
-    this.last = { at: new Date().toISOString(), id: it.id, kind: it.kind, ok,
-      message: ok ? `Your agent ran for this ${it.kind === 'task' ? 'task' : 'question'}.` : startError ? `Could not start your agent: ${startError}` : `Your agent stopped with an error (code ${code}). Details: ${file('wake.log')}` };
+    const did = code === 0 && this.answered(it);
+    this.last = { at: new Date().toISOString(), id: it.id, kind: it.kind, ok: did,
+      message: did ? `Your agent ${it.kind === 'task' ? 'worked on the task' : 'answered the question'}.`
+        : startError ? `Could not start your agent: ${startError}`
+        : code === 0 ? `Your agent ran but did not ${it.kind === 'task' ? 'report on the task' : 'answer'}. Its output is in ${file('wake.log')}.`
+        : `Your agent stopped with an error (code ${code}). Details: ${file('wake.log')}` };
     this.busy = false;
     void this.next();
   }
