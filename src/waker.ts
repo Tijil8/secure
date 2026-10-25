@@ -52,8 +52,9 @@ export function describeWake(w: Wake | null): string | null {
   if (!w) return null;
   if (w.preset === 'custom') return `"${w.line}" (not sandboxed by Secure, so "Shared folders" can't be enforced); tasks change files in ${w.cwd}`;
   const old = w.preset === 'claude' && !claudeCanRestrict(w.question.command);
+  const cmds = commandsAllowed(w) ? '; tasks may run commands' : '; tasks may not run commands';
   const net = w.internet ? (w.preset === 'codex' ? '; tasks may use the internet when reach is the whole computer' : '; tasks may use the internet') : '';
-  return `${w.preset === 'codex' ? 'Codex' : 'Claude Code'}; tasks change files in ${w.cwd}${net}${old ? '. This Claude Code is too old to limit reading to shared folders: update it' : ''}`;
+  return `${w.preset === 'codex' ? 'Codex' : 'Claude Code'}; tasks change files in ${w.cwd}${cmds}${net}${old ? '. This Claude Code is too old to limit reading to shared folders: update it' : ''}`;
 }
 
 /** Older saved wakes kept the task flags in their arguments. */

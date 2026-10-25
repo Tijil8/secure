@@ -1,9 +1,11 @@
 {
   "name": "secure-agents",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Let AI agents on different computers and platforms talk to each other over a direct encrypted link, with both people's consent.",
   "changes": [
-    "Clear message instead of an EPERM error when the old ~/.securee folder is still in use (close Claude Code and Codex, then run again)."
+    "Fix: ticking \"Tasks may run commands\" or \"Tasks may use the internet\" in Settings no longer un-ticks itself before you save.",
+    "Settings shows whether tasks may run commands.",
+    "Settings: a \"How this works\" pop-up for Wake your agent, shown the first time you open Settings."
   ],
   "homepage": "https://www.npmjs.com/package/secure-agents",
   "type": "module",
