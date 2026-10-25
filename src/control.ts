@@ -64,6 +64,7 @@ export function startControl(link: Link, port: number, agentKey: string): Promis
     'decision-shared': (b) => link.setDecisionShared(str(b.id, 'id'), b.shared === true),
     wake: (b) => ({ wake: link.setWake(wakeFrom(b)) }),
     'add-passkey': (_b, session) => passkeys.registerOptions(session, true),
+    update: (b) => link.installUpdate(str(b.version, 'version')),
   };
   const agent: Record<string, Handler> = {
     'GET /agent/status': () => link.status(),

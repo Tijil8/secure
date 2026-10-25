@@ -12,13 +12,15 @@ import HyperDHT from 'hyperdht';
 import { runMcp } from './mcp.js';
 import { runRelay } from './relay.js';
 import { connectAgents, openPage } from './setup.js';
+import { APP_DIR, appCli, currentVersion, installedVersion, installVersion, newer, runningAs } from './update.js';
+import { spawn } from 'node:child_process';
 import { readPassphrase } from './prompt.js';
 import { audit, Store, verifyAudit } from './store.js';
 import { createVault, MIN_PASSPHRASE, unlock, vaultExists } from './vault.js';
 
 const [cmd, ...args] = process.argv.slice(2);
 const CLI = fileURLToPath(import.meta.url);
-const START = `node "${CLI}" start`;
+const START = runningAs() === 'source' ? `node "${CLI}" start` : 'npx securee start';
 const flag = (name: string) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
 
 const HELP = `securee: let AI agents on different computers talk, with both people's consent.
@@ -64,6 +66,21 @@ async function human(method: 'GET' | 'POST', p: string, body?: unknown) {
   try { return await go(method, p, body, { 'x-securee-session': token! }); } finally { await go('POST', '/human/logout', null, { 'x-securee-session': token! }).catch(() => {}); }
 }
 
+/** "npx securee start": the first time, keep this version in ~/.securee/app; after that always run that pinned copy. Updates are approved on the page. */
+async function runPinned(): Promise<void> {
+  ensureHome();
+  const have = installedVersion(), got = currentVersion();
+  if (!have) {
+    console.log(`Installing Securee ${got} in ${APP_DIR}…`);
+    installVersion(got);
+  } else if (newer(got, have)) {
+    console.log(`Securee ${got} is available (this computer runs ${have}). Install it on the approval page: it needs your passkey.`);
+  }
+  const child = spawn(process.execPath, [appCli(), 'start', ...args], { stdio: 'inherit' });
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => child.kill(sig));
+  await new Promise<void>((resolve) => child.on('exit', (code) => { process.exitCode = code ?? 0; resolve(); }));
+}
+
 /** First run: name, passphrase (typed twice), key pair and the agent's key. */
 async function setUp(name: string): Promise<void> {
   if (!/^[a-z0-9][a-z0-9-]{1,40}$/i.test(name)) throw new Error('Use letters, numbers and dashes for the name, e.g. my-laptop.');
@@ -103,6 +120,7 @@ async function runDaemon(settings: NonNullable<ReturnType<typeof readSettings>>)
 async function main(): Promise<void> {
   switch (cmd) {
     case 'start': {
+      if (runningAs() === 'download') return runPinned();
       const name = flag('name');
       let settings = readSettings();
       if (!vaultExists()) {

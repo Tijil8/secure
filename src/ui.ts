@@ -28,6 +28,7 @@ input[type=password]{font:inherit;padding:8px;border-radius:6px;border:1px solid
 <div class="row"><button class="ok" id="pk-setup">Set up passkey</button></div><p id="pk-err" class="warn"></p></div>
 <div id="app" hidden style="display:grid;gap:20px">
 <header><h1 id="me">Securee</h1><button id="out" style="float:right">Sign out</button><p class="muted">Nothing leaves this computer, and nothing reaches your agent, unless the rules below or you allow it.</p></header>
+<div id="update" class="card flag" hidden><div class="head" id="update-head"></div><p>Read <a id="update-link" target="_blank" rel="noopener">exactly what changed in the code</a> before installing. Nothing updates without your passkey.</p><div class="row"><button class="ok" id="update-install">Install update</button></div><p id="update-msg" class="muted"></p></div>
 <section><h2>Waiting for you</h2><div id="pending" class="grid" style="display:grid;gap:10px"></div></section>
 <section><h2>Paired agents</h2><div id="peers" style="display:grid;gap:10px"></div></section>
 <section><h2>Brain: decisions on this computer</h2><p class="muted">Shared decisions can be searched by your paired agents (if their Brain rule allows) and copied to them for when this computer is off.</p><div class="card"><table><thead><tr><th>Decision</th><th>Sources</th><th>Shared</th></tr></thead><tbody id="brain"></tbody></table></div></section>
@@ -75,6 +76,7 @@ async function register(start) {
 }
 document.getElementById('pk-setup').onclick = () => register(() => api('/human/passkey/options', {})).then(load, (e) => { document.getElementById('pk-err').textContent = e.message; });
 document.getElementById('pk-add').onclick = () => register(() => act('add-passkey', {})).then(load, (e) => alertBox(e.message));
+document.getElementById('update-install').onclick = () => { const v = document.getElementById('update-install').dataset.version; document.getElementById('update-msg').textContent = 'Installing…'; act('update', { version: v }).then(r => { document.getElementById('update-msg').textContent = r && !r.error ? 'Installed ' + r.installed + '. ' + r.next : ''; }); };
 document.getElementById('wake-save').onclick = () => { const preset = document.getElementById('wake-preset').value; act('wake', { preset, cwd: document.getElementById('wake-cwd').value || '/', allowCommands: document.getElementById('wake-cmds').checked }).then(load); };
 const el = (tag, props = {}, ...kids) => { const e = document.createElement(tag); Object.assign(e, props); for (const k of kids) e.append(k); return e; };
 const LABEL = { pair: 'pairing', ask: 'question', reply: 'answer', file_request: 'file request', file: 'file', task: 'task', task_update: 'task update', brain_query: 'brain search', brain_result: 'brain results' };
@@ -139,6 +141,8 @@ async function load() {
   setup.hidden = !!s.error || s.passkeys > 0; app.hidden = !!s.error || !s.passkeys;
   if (!s.error) document.getElementById('pk-count').textContent = s.passkeys + ' passkey(s) set up. Adding another needs a touch of an existing one.';
   if (s.error) { if (s.error !== 'signin') document.getElementById('signin-err').textContent = s.error; return; }
+  const up = document.getElementById('update'); up.hidden = !s.update_available;
+  if (s.update_available) { document.getElementById('update-head').textContent = 'Securee ' + s.update_available.latest + ' is available (you have ' + s.update_available.current + ')'; document.getElementById('update-link').href = s.update_available.changes; document.getElementById('update-install').dataset.version = s.update_available.latest; }
   document.getElementById('wake').textContent = s.wake ? 'Wakes your agent only for what you approve: ' + s.wake : 'Your agent is not woken automatically.';
   document.getElementById('me').textContent = 'Securee · ' + s.name;
   // Redraw the waiting cards only when they change, so a tick or a half-read card isn't reset every refresh.

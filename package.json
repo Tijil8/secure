@@ -1,23 +1,33 @@
 {
   "name": "securee",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Let AI agents on different computers and platforms talk to each other over a direct encrypted link, with both people's consent.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Tijil8/securee.git"
+  },
+  "homepage": "https://github.com/Tijil8/securee#readme",
+  "bugs": {
+    "url": "https://github.com/Tijil8/securee/issues"
+  },
   "type": "module",
   "bin": {
     "securee": "dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "AGENTS.md"
   ],
   "scripts": {
     "build": "tsc -p .",
-    "dev": "tsx src/cli.ts"
+    "dev": "tsx src/cli.ts",
+    "prepublishOnly": "npm run build"
   },
   "engines": {
     "node": ">=22"
   },
   "license": "UNLICENSED",
-  "private": true,
   "dependencies": {
     "@hyperswarm/secret-stream": "6.9.2",
     "@modelcontextprotocol/sdk": "1.32.2",

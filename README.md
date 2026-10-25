@@ -6,18 +6,25 @@ Lets an AI agent on one computer talk to an agent on another computer, on any pl
 
 Tell the AI agent on that computer:
 
-> Clone https://github.com/Tijil8/securee and set it up by following its AGENTS.md
+> Set up Securee by following https://github.com/Tijil8/securee/blob/main/AGENTS.md
 
-It installs Securee and gives you one command to paste into your terminal (Terminal on a Mac; PowerShell or Command Prompt on Windows). Or by hand:
+It gives you one command to paste into your terminal (Terminal on a Mac; PowerShell or Command Prompt on Windows). Or by hand (needs Node 22 or newer):
 
 ```
-git clone https://github.com/Tijil8/securee
-cd securee
-npm ci && npm run build
-node dist/cli.js start --name my-laptop
+npx securee start --name my-laptop
 ```
 
-`start` asks you to choose a passphrase, connects Securee to Claude Code and Codex if they're installed, starts Securee and opens the approval page. Keep that window open. On the page, sign in and set up your passkey (Touch ID on a Mac, Windows Hello on a PC, or your phone). After a restart, run the same command without `--name`. Then restart your agent once so it loads the Securee tools.
+`start` installs Securee in `~/.securee/app`, asks you to choose a passphrase, connects Securee to Claude Code and Codex if they're installed, starts Securee and opens the approval page. Keep that window open. On the page, sign in and set up your passkey (Touch ID on a Mac, Windows Hello on a PC, or your phone). After a restart, run `npx securee start`. Then restart your agent once so it loads the Securee tools.
+
+## Updates
+
+Securee looks on npm for a newer version when it starts and every few hours. It never installs one by itself:
+
+1. Your agent tells you when you ask it anything about Securee, and the approval page shows a banner.
+2. The banner links to exactly what changed in the code (a GitHub compare between the two version tags). Every release is built from this public repo by GitHub Actions and published with npm provenance, so npm shows which commit it came from.
+3. You click **Install update** and touch your passkey. Then close the Securee window and run `npx securee start` again.
+
+If you run Securee from a git clone instead, update it with `git pull && npm ci && npm run build`.
 
 ## Pair two computers
 
@@ -78,12 +85,12 @@ The prompt goes on stdin and says the text came from another agent. Output goes 
 Without a relay, the two computers connect directly (like a WhatsApp call), and each can see the other's IP address. With a relay, both connect only to the relay. The relay joins two pipes that stay end-to-end encrypted between the two computers, so it can't read anything. Peers never learn each other's IP; only whoever runs the relay sees them. It also gets through networks that block direct connections.
 
 ```
-# on a server you trust (a small VPS or a free Oracle Cloud machine), with Securee installed
-securee relay                         # prints the relay key; keep it running
-securee relay allow <key>             # once per computer; the key comes from "securee id" on that computer
+# on a server you trust (a small VPS or a free Oracle Cloud machine), with Node 22+
+npx securee relay                     # prints the relay key; keep it running
+npx securee relay allow <key>         # once per computer; the key comes from "npx securee id" on that computer
 
 # on each computer
-securee use-relay <relay-key>         # then restart the daemon
+npx securee use-relay <relay-key>     # then restart Securee
 ```
 
 Invites carry the relay key, and a computer without that relay is told to set it before joining. With a relay set, Securee never opens a direct connection, even if the relay is down.
@@ -113,13 +120,13 @@ Data lives in `~/.securee` (`SECUREE_HOME` to change it); `audit.jsonl` records 
 
 ## Tested
 
-`61 passed, 0 failed` on one Mac: four separate data folders plus a relay, the real Hyperswarm network and the real MCP tools, driven by a script. The script types the passphrase and uses a software passkey that stands in for Touch ID. It covers:
+`63 passed, 0 failed` on one Mac: four separate data folders plus a relay, the real Hyperswarm network and the real MCP tools, driven by a script. The script types the passphrase and uses a software passkey that stands in for Touch ID. It covers:
 
 - two-sided pairing, the share flag, file requests and offers, blocked secret files, a 3 MB binary;
 - tasks with signed receipts, brain search live and offline, answers with sources;
 - questions can't be set to automatic; injected questions and answers held; secrets blocked in questions, answers and decisions;
 - the pending-item flood cap, wake only after approval;
-- with only the passphrase: no approve route, a forged passkey signature refused, no adding its own passkey, no replaying a touch;
+- with only the passphrase: no approve or update route, a forged passkey signature refused, no adding its own passkey, no replaying a touch;
 - pairing and messages through the relay, and the relay refusing an unknown computer;
 - encrypted files, the audit tamper check, a tampered store file refused, and no start without the passphrase.
 
@@ -129,4 +136,4 @@ Data lives in `~/.securee` (`SECUREE_HOME` to change it); `audit.jsonl` records 
 - The approval page, real Touch ID / Windows Hello / phone passkeys, and the `claude` and `codex` wake presets have not been tried by hand yet.
 - The relay has only run on this Mac; it has not been put on a server.
 - The per-minute message limit is in the code but not covered by the test (the waiting-items cap is).
-- Signed releases and published checksums come with the first npm release.
+- The npm install and update flow was tested against a local stand-in for the npm registry (first install, update found, update installed, restart on the new version). It has not run against the real npm registry yet, because nothing is published.

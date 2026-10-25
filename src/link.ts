@@ -14,6 +14,7 @@ import { blockSecrets, steeringIn } from './scan.js';
 import { CHUNK_BYTES, type Artifact, type Message } from './protocol.js';
 import { audit, newId, Store, type Item, type ItemKind, type Peer, type Rule, type RuleKey } from './store.js';
 import { describeWake, readWake, saveWake, Waker, type Wake } from './waker.js';
+import { checkUpdate, currentVersion, installedVersion, installVersion, runningAs, type UpdateInfo } from './update.js';
 
 const INVITE_HOURS = 24;
 const LABEL: Record<ItemKind, string> = { pair: 'pairing', ask: 'question', reply: 'answer', file_request: 'file request', file: 'file', task: 'task', task_update: 'task result', brain_query: 'brain search', brain_result: 'brain results' };
@@ -34,6 +35,8 @@ export class Link extends EventEmitter<{ item: [Item] }> {
   private streaming = new Set<string>();
   private rate = new Map<string, { start: number; count: number }>();
   private sweeper: NodeJS.Timeout | null = null;
+  private updater: NodeJS.Timeout | null = null;
+  update: UpdateInfo | null = null;
 
   constructor(readonly settings: Settings) {
     super();
@@ -49,9 +52,30 @@ export class Link extends EventEmitter<{ item: [Item] }> {
     this.expireWaiting();
     this.sweeper = setInterval(() => this.expireWaiting(), 60_000);
     this.sweeper.unref();
+    void this.lookForUpdate();
+    this.updater = setInterval(() => void this.lookForUpdate(), this.settings.limits.updateCheckHours * 3600_000);
+    this.updater.unref();
     await this.net.start([...this.store.peers.map((p) => p.publicKey), ...this.store.joins.map((j) => j.publicKey)]);
   }
-  stop(): Promise<void> { if (this.sweeper) clearInterval(this.sweeper); return this.net.stop(); }
+  stop(): Promise<void> { if (this.sweeper) clearInterval(this.sweeper); if (this.updater) clearInterval(this.updater); return this.net.stop(); }
+
+  /** Only the pinned app copy updates itself; a source folder updates with git pull. */
+  async lookForUpdate(): Promise<UpdateInfo | null> {
+    if (runningAs() !== 'app') return null;
+    this.update = await checkUpdate();
+    if (this.update) audit('update_available', { ...this.update });
+    return this.update;
+  }
+
+  /** Called only through a passkey-approved action on the page. */
+  installUpdate(version: string): { installed: string; next: string } {
+    if (runningAs() !== 'app') throw new Error('This Securee runs from a source folder: update it with git pull and npm run build.');
+    if (!this.update || this.update.latest !== version) throw new Error('That version is not the update on offer. Reload the page.');
+    installVersion(version);
+    audit('update_installed', { from: this.update.current, to: version });
+    this.update = null;
+    return { installed: version, next: 'Close the Securee window and run "npx securee start" again to use the new version.' };
+  }
 
   /** Declines anything that waited for the person longer than the limit, so old requests don't pile up. */
   private expireWaiting(): void {
@@ -67,6 +91,8 @@ export class Link extends EventEmitter<{ item: [Item] }> {
     return {
       name: this.settings.name,
       publicKey: this.me,
+      version: runningAs() === 'app' ? installedVersion() ?? currentVersion() : currentVersion(),
+      update_available: this.update ? { ...this.update, how: 'Your user installs it on the Securee page (it needs their passkey), then restarts the Securee window.' } : null,
       relay: this.settings.relay ? `${this.settings.relay.slice(0, 16)}… (peers can't see this computer's IP)` : 'none: direct connection, paired peers can see this computer\'s IP',
       wake: describeWake(readWake()),
       peers: this.store.peers.map((p) => ({ name: p.name, publicKey: p.publicKey, online: this.net.isOnline(p.publicKey), permissions: p.permissions, shared: p.shared, pairedAt: p.pairedAt, brainCopy: this.brain.copyOf(p.publicKey)?.syncedAt ?? null })),

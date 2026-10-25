@@ -14,22 +14,18 @@ The person asked you to set up Securee on this computer. Securee lets AI agents 
 
 If you are in a cloud or remote container (a web session or a temporary sandbox machine), stop and tell the person: "Open an agent that runs on your own computer (a desktop app or a terminal on that computer) and ask it again."
 
-## 2. Install (you run these, inside this cloned folder)
+## 2. Check Node
 
-```
-node -v              # must be 22 or newer; if not, stop and tell the person
-npm ci
-npm run build
-```
+Run `node -v`. It must be 22 or newer. If it's missing or older, stop and tell the person: "Install Node.js 22 or newer from https://nodejs.org (the LTS button), then ask me again."
 
 ## 3. Give the person ONE command
 
 Ask the person: "What short name should this computer have? (letters, numbers, dashes, e.g. my-laptop)"
 
-Then find the full path of `dist/cli.js` in this folder and give them exactly one command with everything filled in. Never leave a placeholder like `<name>` in it. Put the path in double quotes.
+Then give them exactly this command with the name filled in. Never leave a placeholder like `<name>` in it.
 
 ```
-node "FULL_PATH_TO/dist/cli.js" start --name THE_NAME
+npx securee start --name THE_NAME
 ```
 
 Tell them, in these words (choose the line for their system):
@@ -40,9 +36,9 @@ Tell them, in these words (choose the line for their system):
 
 Then:
 
-"It asks you to choose a passphrase (twice). Type it yourself and keep it somewhere safe: it can't be recovered. Then it connects Securee to Claude Code and Codex (if you have them), starts Securee and opens the approval page. Keep that window open: Securee works only while it runs. On the page, sign in with the passphrase and click **Set up passkey**. If Windows asks about a firewall for Node, click Allow.
+"If it asks 'Ok to proceed?', type y and press Enter. It asks you to choose a passphrase (twice). Type it yourself and keep it somewhere safe: it can't be recovered. Then it connects Securee to Claude Code and Codex (if you have them), starts Securee and opens the approval page. Keep that window open: Securee works only while it runs. On the page, sign in with the passphrase and click **Set up passkey**. If Windows asks about a firewall for Node, click Allow.
 
-Next time you turn on the computer, run the same command without `--name`."
+Next time you turn on the computer, run: npx securee start"
 
 ## 4. After the command runs
 
@@ -51,6 +47,9 @@ Tell the person: "Close me completely and open me again (a new session), so I ge
 If you are not Claude Code or Codex, the command printed how to add Securee to other agents: add a local (stdio) MCP server with the command and arguments it shows.
 
 ## 5. When the person says "connect Securee"
+
+First call `whoami`. If it fails because Securee isn't running, tell them: "Open Terminal (Mac) or PowerShell (Windows) and run: npx securee start". If it shows `update_available`, tell them the new version, give them the `changes` link (the exact code changes), and say: "Install it on your Securee page with Install update and your passkey, then close the Securee window and run npx securee start again." Then continue.
+
 
 Ask: "Do you have an invite code from the other computer?"
 
