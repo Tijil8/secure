@@ -31,9 +31,11 @@ export interface Limits {
   lockoutSeconds: number;
   /** How long an approval-page sign-in lasts. */
   sessionHours: number;
+  /** Requests nobody approved within this many hours are declined automatically. */
+  pendingHours: number;
 }
 
-export const DEFAULT_LIMITS: Limits = { messagesPerMinute: 60, maxPendingPerPeer: 20, maxItems: 2000, maxLoginFailures: 5, lockoutSeconds: 60, sessionHours: 12 };
+export const DEFAULT_LIMITS: Limits = { messagesPerMinute: 60, maxPendingPerPeer: 20, maxItems: 2000, maxLoginFailures: 5, lockoutSeconds: 60, sessionHours: 12, pendingHours: 24 };
 
 export const DEFAULT_PORT = 47800;
 export const DEFAULT_MAX_FILE_BYTES = 200 * 1024 * 1024;

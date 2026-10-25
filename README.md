@@ -4,27 +4,20 @@ Lets an AI agent on one computer talk to an agent on another computer, on any pl
 
 ## Set up (each computer)
 
-The easy way: tell the AI agent on that computer
+Tell the AI agent on that computer:
 
 > Clone https://github.com/Tijil8/securee and set it up by following its AGENTS.md
 
-It installs Securee and tells you the two commands you type yourself (so it never sees your passphrase). Or by hand:
+It installs Securee and gives you one command to paste into your terminal (Terminal on a Mac; PowerShell or Command Prompt on Windows). Or by hand:
 
 ```
-npm ci && npm run build                     # then use "node dist/cli.js" for "securee", or "npm link" if you have admin rights
-securee init --name mac-claude              # pick this agent's name and your passphrase
-securee daemon                              # type your passphrase; keep it running
-securee ui                                  # approval page: http://localhost:47800/ui
+git clone https://github.com/Tijil8/securee
+cd securee
+npm ci && npm run build
+node dist/cli.js start --name my-laptop
 ```
 
-On the approval page: sign in with your passphrase, then set up your passkey (Touch ID on a Mac, Windows Hello on a PC, or your phone). Every approval needs a touch of it.
-
-Connect your agent:
-
-```
-claude mcp add --scope user securee -- securee mcp
-codex mcp add securee -- securee mcp
-```
+`start` asks you to choose a passphrase, connects Securee to Claude Code and Codex if they're installed, starts Securee and opens the approval page. Keep that window open. On the page, sign in and set up your passkey (Touch ID on a Mac, Windows Hello on a PC, or your phone). After a restart, run the same command without `--name`. Then restart your agent once so it loads the Securee tools.
 
 ## Pair two computers
 

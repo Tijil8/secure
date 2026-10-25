@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // securee: set up this computer, run the daemon, serve the agent's MCP tools, and approve from the terminal.
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 import { DEFAULT_PORT, ensureHome, file, HOME, readJson, readSettings, requireSettings, writeJson } from './config.js';
 import { loadOrCreateAgentKey, startControl } from './control.js';
@@ -10,17 +11,21 @@ import HyperDHT from 'hyperdht';
 
 import { runMcp } from './mcp.js';
 import { runRelay } from './relay.js';
+import { connectAgents, openPage } from './setup.js';
 import { readPassphrase } from './prompt.js';
 import { audit, Store, verifyAudit } from './store.js';
 import { createVault, MIN_PASSPHRASE, unlock, vaultExists } from './vault.js';
 
 const [cmd, ...args] = process.argv.slice(2);
+const CLI = fileURLToPath(import.meta.url);
+const START = `node "${CLI}" start`;
 const flag = (name: string) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
 
 const HELP = `securee: let AI agents on different computers talk, with both people's consent.
 
-  securee init --name <agent-name> [--port ${DEFAULT_PORT}]   set up this computer and choose your passphrase
-  securee daemon                                   run the link (asks for your passphrase; keep it open)
+  securee start --name <computer-name>             first time: set up, connect your agents, run, open the page
+  securee start                                    every time after: run Securee (keep the window open)
+  securee init --name <name> | daemon              the same in two separate steps
   securee ui                                       print the approval page address
   securee pending                                  list what waits for your approval
   securee deny <id>                                deny one item (asks for your passphrase)
@@ -59,42 +64,73 @@ async function human(method: 'GET' | 'POST', p: string, body?: unknown) {
   try { return await go(method, p, body, { 'x-securee-session': token! }); } finally { await go('POST', '/human/logout', null, { 'x-securee-session': token! }).catch(() => {}); }
 }
 
+/** First run: name, passphrase (typed twice), key pair and the agent's key. */
+async function setUp(name: string): Promise<void> {
+  if (!/^[a-z0-9][a-z0-9-]{1,40}$/i.test(name)) throw new Error('Use letters, numbers and dashes for the name, e.g. my-laptop.');
+  ensureHome();
+  const port = Number(flag('port') ?? readSettings()?.port ?? DEFAULT_PORT);
+  writeJson('settings.json', { ...readSettingsFile(), name, port });
+  if (!vaultExists()) {
+    console.error(`Choose a passphrase (at least ${MIN_PASSPHRASE} characters). You type it to start Securee and to sign in to its page.\nType it yourself: your agent must never know it. It can't be recovered, so keep it somewhere safe.`);
+    const pass = await readPassphrase('Passphrase: ');
+    if (process.stdin.isTTY && pass !== await readPassphrase('Again: ')) throw new Error('The two passphrases are different.');
+    createVault(pass);
+  }
+  const kp = loadOrCreateIdentity();
+  loadOrCreateAgentKey();
+  console.log(`Set up "${name}" in ${HOME} (key ${kp.publicKey.toString('hex').slice(0, 16)}…)`);
+}
+
+async function runDaemon(settings: NonNullable<ReturnType<typeof readSettings>>): Promise<void> {
+  const key = loadOrCreateAgentKey();
+  const link = new Link(settings);
+  await startControl(link, settings.port, key).catch((e: NodeJS.ErrnoException) => {
+    throw new Error(e.code === 'EADDRINUSE' ? `Securee is already running on this computer (port ${settings.port}). Use that window, or close it first.` : e.message);
+  });
+  await link.start();
+  audit('daemon_started', { name: settings.name });
+  console.log(`Securee "${settings.name}" is running${settings.relay ? ' through the relay (peers cannot see your IP)' : ''}.\nApprovals: http://localhost:${settings.port}/ui (passphrase, then a passkey touch for each approval)`);
+  link.on('item', (it) => {
+    if (it.status !== 'awaiting_human') return;
+    const warn = (it.data?.warnings as string[] | undefined)?.length ? `\n  WARNING: this ${(it.data!.warnings as string[]).join('; ')}` : '';
+    console.log(`\n[needs you] ${it.kind} ${it.direction === 'in' ? 'from' : 'to'} ${it.peerName}: ${it.text.slice(0, 120)}${warn}\n  approve on http://localhost:${settings.port}/ui`);
+  });
+  const stop = async () => { await link.stop(); process.exit(0); };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+}
+
 async function main(): Promise<void> {
   switch (cmd) {
+    case 'start': {
+      const name = flag('name');
+      let settings = readSettings();
+      if (!vaultExists()) {
+        if (!name) throw new Error(`First time on this computer: give it a name.\n  ${START} --name my-laptop`);
+        await setUp(name);
+        settings = requireSettings();
+      } else {
+        if (!settings) throw new Error('Securee data is incomplete on this computer.');
+        if (name && name !== settings.name) console.log(`(This computer is already set up as "${settings.name}"; keeping that name.)`);
+        unlock(await readPassphrase('Securee passphrase: '));
+      }
+      if (!args.includes('--no-agents')) for (const line of connectAgents(CLI)) console.log(line);
+      await runDaemon(settings!);
+      if (!args.includes('--no-open')) openPage(`http://localhost:${settings!.port}/ui`);
+      console.log(`\nKeep this window open: Securee works only while it runs.\nNext time, start it with:  ${START}\nRestart your agent (Claude Code, Codex…) once so it loads the Securee tools.`);
+      return;
+    }
     case 'init': {
       const name = flag('name');
-      if (!name || !/^[a-z0-9][a-z0-9-]{1,40}$/i.test(name)) throw new Error('Give this agent a name: securee init --name mac-claude (letters, numbers and dashes).');
-      ensureHome();
-      const port = Number(flag('port') ?? readSettings()?.port ?? DEFAULT_PORT);
-      writeJson('settings.json', { ...readSettingsFile(), name, port });
-      if (!vaultExists()) {
-        console.error(`Choose a passphrase (at least ${MIN_PASSPHRASE} characters). You type it to start Securee and to approve anything.\nType it yourself: your agent must never know it.`);
-        const pass = await readPassphrase('Passphrase: ');
-        if (process.stdin.isTTY && pass !== await readPassphrase('Again: ')) throw new Error('The two passphrases are different.');
-        createVault(pass);
-      } else unlock(await readPassphrase('Securee passphrase: '));
-      const kp = loadOrCreateIdentity();
-      loadOrCreateAgentKey();
-      console.log(`Set up "${name}" in ${HOME}\nPublic key ${kp.publicKey.toString('hex').slice(0, 16)}…\nNext: securee daemon`);
+      if (!name) throw new Error(`Give this computer a name: ${START} --name my-laptop`);
+      if (vaultExists()) unlock(await readPassphrase('Securee passphrase: '));
+      await setUp(name);
       return;
     }
     case 'daemon': {
       const settings = requireSettings();
       unlock(await readPassphrase('Securee passphrase: '));
-      const key = loadOrCreateAgentKey();
-      const link = new Link(settings);
-      await startControl(link, settings.port, key);
-      await link.start();
-      audit('daemon_started', { name: settings.name });
-      console.log(`Securee "${settings.name}" is running${settings.relay ? ' through the relay (peers cannot see your IP)' : ''}.\nApprovals: http://localhost:${settings.port}/ui (passphrase, then a passkey touch for each approval)`);
-      link.on('item', (it) => {
-        if (it.status !== 'awaiting_human') return;
-        const warn = (it.data?.warnings as string[] | undefined)?.length ? `\n  WARNING: this ${(it.data!.warnings as string[]).join('; ')}` : '';
-        console.log(`\n[needs you] ${it.kind} ${it.direction === 'in' ? 'from' : 'to'} ${it.peerName}: ${it.text.slice(0, 120)}${warn}\n  approve on http://localhost:${settings.port}/ui   or   securee deny ${it.id}`);
-      });
-      const stop = async () => { await link.stop(); process.exit(0); };
-      process.on('SIGINT', stop);
-      process.on('SIGTERM', stop);
+      await runDaemon(settings);
       return;
     }
     case 'ui': {

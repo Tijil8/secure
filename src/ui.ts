@@ -124,13 +124,14 @@ function peerCard(p) {
     el('div', {}, el('strong', { textContent: 'Folders ' + p.name + ' may request files from' }), ...(p.shared.length ? p.shared.map(f => el('div', { className: 'row' }, el('code', { textContent: f }), el('button', { textContent: 'Stop sharing', onclick: () => act('share', { peer: p.publicKey, folder: f, remove: true }).then(load) }))) : [el('div', { className: 'muted', textContent: 'None. Without a shared folder, they can only get files your agent offers.' })])),
     el('div', { className: 'row' }, folder, el('button', { textContent: 'Share folder', onclick: () => folder.value && act('share', { peer: p.publicKey, folder: folder.value }).then((r) => { if (r.error) alertBox(r.error); load(); }) })));
 }
-function alertBox(msg) { const pend = document.getElementById('pending'); pend.prepend(el('p', { className: 'card', style: 'color:var(--bad)', textContent: msg })); }
+function alertBox(msg) { const pend = document.getElementById('pending'); pendingSig = ''; pend.prepend(el('p', { className: 'card', style: 'color:var(--bad)', textContent: msg })); }
 function ruleSelect(p, k) {
   const s = el('select', { ariaLabel: k + ' rule for ' + p.name, onchange: () => act('rule', { peer: p.publicKey, key: k, rule: s.value }).then(load) });
   const opts = k === 'tasks' || k === 'ask' ? [['ask', 'Ask me'], ['never', 'Never']] : [['auto', 'Automatic'], ['ask', 'Ask me'], ['never', 'Never']];
   for (const [v, t] of opts) s.append(el('option', { value: v, textContent: t, selected: p.permissions[k] === v }));
   return s;
 }
+let pendingSig = '';
 async function load() {
   const s = await api('/human/state');
   signin.hidden = s.error !== 'signin';
@@ -140,9 +141,11 @@ async function load() {
   if (s.error) { if (s.error !== 'signin') document.getElementById('signin-err').textContent = s.error; return; }
   document.getElementById('wake').textContent = s.wake ? 'Wakes your agent only for what you approve: ' + s.wake : 'Your agent is not woken automatically.';
   document.getElementById('me').textContent = 'Securee · ' + s.name;
+  // Redraw the waiting cards only when they change, so a tick or a half-read card isn't reset every refresh.
   const pend = document.getElementById('pending');
-  pend.replaceChildren(...(s.pending.length ? s.pending.map(pendingCard) : [el('p', { className: 'muted', textContent: 'Nothing waiting.' })]));
-  if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+  const sig = JSON.stringify(s.pending.map(i => [i.id, i.status]));
+  if (sig !== pendingSig) { pendingSig = sig; pend.replaceChildren(...(s.pending.length ? s.pending.map(pendingCard) : [el('p', { className: 'muted', textContent: 'Nothing waiting.' })])); }
+  if (document.activeElement && ['INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
   document.getElementById('peers').replaceChildren(...(s.peers.length ? s.peers.map(peerCard) : [el('p', { className: 'muted', textContent: 'No paired agents yet. Ask your agent to create an invite.' })]));
   document.getElementById('brain').replaceChildren(...(s.decisionsList.length ? s.decisionsList.slice().reverse().map(d => el('tr', {}, el('td', {}, el('strong', { textContent: d.title }), el('div', { className: 'muted', textContent: d.decision })),
     el('td', { textContent: (d.sources || []).join(', ') }), el('td', {}, el('input', { type: 'checkbox', checked: d.shared, ariaLabel: 'Share ' + d.title, onchange: (e) => act('decision-shared', { id: d.id, shared: e.target.checked }).then(load) })))) : [el('tr', {}, el('td', { colSpan: 3, className: 'muted', textContent: 'No decisions yet. Your agent adds them with record_decision.' }))]));

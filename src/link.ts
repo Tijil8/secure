@@ -33,6 +33,7 @@ export class Link extends EventEmitter<{ item: [Item] }> {
   private incoming = new Map<string, Incoming>();
   private streaming = new Set<string>();
   private rate = new Map<string, { start: number; count: number }>();
+  private sweeper: NodeJS.Timeout | null = null;
 
   constructor(readonly settings: Settings) {
     super();
@@ -45,9 +46,22 @@ export class Link extends EventEmitter<{ item: [Item] }> {
   }
 
   async start(): Promise<void> {
+    this.expireWaiting();
+    this.sweeper = setInterval(() => this.expireWaiting(), 60_000);
+    this.sweeper.unref();
     await this.net.start([...this.store.peers.map((p) => p.publicKey), ...this.store.joins.map((j) => j.publicKey)]);
   }
-  stop(): Promise<void> { return this.net.stop(); }
+  stop(): Promise<void> { if (this.sweeper) clearInterval(this.sweeper); return this.net.stop(); }
+
+  /** Declines anything that waited for the person longer than the limit, so old requests don't pile up. */
+  private expireWaiting(): void {
+    const cutoff = Date.now() - this.settings.limits.pendingHours * 3600_000;
+    for (const it of this.pending().filter((i) => Date.parse(i.createdAt) < cutoff)) {
+      this.deny(it.id);
+      this.store.setStatus(it.id, 'denied', `Expired: nobody approved it within ${this.settings.limits.pendingHours} hours.`);
+      audit('expired', { id: it.id, kind: it.kind, direction: it.direction, peer: it.peer });
+    }
+  }
 
   status() {
     return {
