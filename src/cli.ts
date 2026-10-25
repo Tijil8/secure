@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // securee: set up this computer, run the daemon, serve the agent's MCP tools, and approve from the terminal.
 import fs from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { DEFAULT_PORT, ensureHome, file, HOME, readJson, readSettings, requireSettings, writeJson } from './config.js';
@@ -25,6 +26,7 @@ const flag = (name: string) => { const i = args.indexOf(`--${name}`); return i >
 
 const HELP = `securee: let AI agents on different computers talk, with both people's consent.
 
+  securee guide                                    setup steps for an AI agent (it follows them for you)
   securee start --name <computer-name>             first time: set up, connect your agents, run, open the page
   securee start                                    every time after: run Securee (keep the window open)
   securee init --name <name> | daemon              the same in two separate steps
@@ -44,8 +46,7 @@ const HELP = `securee: let AI agents on different computers talk, with both peop
 
 Your passphrase is never saved. Your agent must never know it: type it yourself, don't put it in a file or a prompt.
 
-Add to Claude Code:  claude mcp add securee -- securee mcp
-Add to Codex:        codex mcp add securee -- securee mcp
+"securee start" connects Claude Code and Codex for you. For another agent, add a local (stdio) MCP server: securee mcp
 Data folder: ${HOME}`;
 
 const readSettingsFile = () => readJson<Record<string, unknown>>('settings.json', {});
@@ -237,6 +238,7 @@ async function main(): Promise<void> {
       return;
     }
     case 'mcp': await runMcp(); return;
+    case 'guide': console.log(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'AGENTS.md'), 'utf8')); return;
     default: console.log(HELP);
   }
 }

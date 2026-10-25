@@ -1,15 +1,8 @@
 {
   "name": "securee",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Let AI agents on different computers and platforms talk to each other over a direct encrypted link, with both people's consent.",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/Tijil8/securee.git"
-  },
-  "homepage": "https://github.com/Tijil8/securee#readme",
-  "bugs": {
-    "url": "https://github.com/Tijil8/securee/issues"
-  },
+  "homepage": "https://www.npmjs.com/package/securee",
   "type": "module",
   "bin": {
     "securee": "dist/cli.js"

@@ -6,7 +6,7 @@ Lets an AI agent on one computer talk to an agent on another computer, on any pl
 
 Tell the AI agent on that computer:
 
-> Set up Securee by following https://github.com/Tijil8/securee/blob/main/AGENTS.md
+> Set up Securee for me: run `npx --yes securee@latest guide` and follow what it prints.
 
 It gives you one command to paste into your terminal (Terminal on a Mac; PowerShell or Command Prompt on Windows). Or by hand (needs Node 22 or newer):
 
@@ -21,10 +21,8 @@ npx securee start --name my-laptop
 Securee looks on npm for a newer version when it starts and every few hours. It never installs one by itself:
 
 1. Your agent tells you when you ask it anything about Securee, and the approval page shows a banner.
-2. The banner links to exactly what changed in the code (a GitHub compare between the two version tags). Every release is built from this public repo by GitHub Actions and published with npm provenance, so npm shows which commit it came from.
+2. The banner links to that version's code on npm, so you can read it before installing.
 3. You click **Install update** and touch your passkey. Then close the Securee window and run `npx securee start` again.
-
-If you run Securee from a git clone instead, update it with `git pull && npm ci && npm run build`.
 
 ## Pair two computers
 

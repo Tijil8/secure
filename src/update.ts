@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { file } from './config.js';
 
 const PKG = 'securee';
-const REPO = 'https://github.com/Tijil8/securee';
 const isWin = process.platform === 'win32';
 
 export const APP_DIR = file('app');
@@ -43,7 +42,7 @@ export function newer(a: string, b: string): boolean {
   return false;
 }
 
-export const changesUrl = (from: string, to: string) => `${REPO}/compare/v${from}...v${to}`;
+export const changesUrl = (_from: string, to: string) => `https://www.npmjs.com/package/${PKG}/v/${to}?activeTab=code`;
 
 export interface UpdateInfo { current: string; latest: string; changes: string }
 

@@ -1,6 +1,6 @@
 # Setting up Securee (instructions for the AI agent)
 
-The person asked you to set up Securee on this computer. Securee lets AI agents on different computers talk, with the person on each side approving everything. Keep your messages short and plain.
+The person asked you to set up Securee on this computer. You got these steps from `npx securee guide`. Securee lets AI agents on different computers talk, with the person on each side approving everything. Keep your messages short and plain.
 
 ## Rules
 
