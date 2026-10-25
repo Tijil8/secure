@@ -4,41 +4,63 @@ export function approvalPage(): string {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Securee approvals</title>
 <style>
-:root{--bg:#f2f4f6;--card:#fff;--ink:#15202b;--muted:#5b6875;--line:#d6dce2;--accent:#0e6e66;--warn:#a8661a;--warn-soft:#f6ead9;--bad:#a3322b}
-@media (prefers-color-scheme:dark){:root{--bg:#11171d;--card:#182129;--ink:#e4eaef;--muted:#98a6b3;--line:#2b3742;--accent:#4fc2b6;--warn:#e0a65a;--warn-soft:#3a2c19;--bad:#ec8a82;color-scheme:dark}}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:24px max(16px,env(safe-area-inset-left))}
-main{max-width:860px;margin:0 auto;display:grid;gap:20px}
-h1{font-size:1.4rem;margin:0} h2{font-size:1.05rem;margin:0 0 8px}
-.muted{color:var(--muted)} code{font:12px ui-monospace,Menlo,monospace}
-.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;display:grid;gap:8px}
-.flag{border:1.5px solid var(--warn)} .flag .head{background:var(--warn-soft);margin:-14px -14px 0;padding:10px 14px;border-radius:7px 7px 0 0;font-weight:700}
-pre{white-space:pre-wrap;word-break:break-word;background:var(--bg);padding:10px;border-radius:6px;margin:0;max-height:260px;overflow:auto;font:13px/1.45 ui-monospace,Menlo,monospace}
+:root{--bg:#f6f5f2;--surface:#fff;--sunk:#efede8;--ink:#1c1b19;--muted:#6d6a63;--line:#e4e1da;--accent:#2f5d50;--accent-ink:#fff;--accent-soft:#e3ece8;--warn:#9a5b13;--warn-soft:#f8eedd;--bad:#a8352c;--bad-soft:#f8e4e1;--shadow:0 1px 2px rgba(28,27,25,.05),0 4px 16px rgba(28,27,25,.04)}
+@media (prefers-color-scheme:dark){:root{--bg:#121413;--surface:#1a1d1c;--sunk:#151817;--ink:#e8e6e1;--muted:#9a978f;--line:#2a2e2c;--accent:#7cc0a9;--accent-ink:#0f1a16;--accent-soft:#1d2b26;--warn:#e2a95e;--warn-soft:#2b2318;--bad:#ef8f86;--bad-soft:#2e1c1a;--shadow:none;color-scheme:dark}}
+*{box-sizing:border-box} [hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:760px;margin:0 auto;padding:0 16px 64px}
+h1{font-size:15px;font-weight:600;margin:0;letter-spacing:-.01em} h2{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 10px;display:flex;align-items:center;gap:8px}
+p{margin:0} a{color:var(--accent)} .muted{color:var(--muted)} code{font:12.5px ui-monospace,Menlo,monospace;background:var(--sunk);padding:2px 6px;border-radius:4px}
+section{margin-top:36px}
+.top{position:sticky;top:0;z-index:2;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);display:flex;align-items:center;gap:10px;padding:16px 0;border-bottom:1px solid var(--line)}
+.mark{width:26px;height:26px;border-radius:7px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;flex:none}
+.top .sub{margin-left:auto}
+.lede{margin-top:20px;color:var(--muted);font-size:14px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:grid;gap:12px;box-shadow:var(--shadow)}
+.stack{display:grid;gap:12px}
+.flag .head{font-weight:600}
+.flag{border-left:3px solid var(--warn)} .danger{border-left:3px solid var(--bad);background:linear-gradient(var(--bad-soft),var(--surface) 90px)} .danger .head{color:var(--bad)}
+.warn{color:var(--bad);font-weight:500;font-size:14px} .warn:empty{display:none}
+pre{white-space:pre-wrap;word-break:break-word;background:var(--sunk);padding:12px;border-radius:8px;margin:0;max-height:260px;overflow:auto;font:13px/1.5 ui-monospace,Menlo,monospace}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-button,select{font:inherit;border-radius:6px;padding:6px 12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
-button.ok{background:var(--accent);border-color:var(--accent);color:var(--card)} button.no{color:var(--bad)}
-table{width:100%;border-collapse:collapse;font-size:14px} td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top} th{color:var(--muted);font-weight:600}
-.danger{border:2px solid var(--bad)} .danger .head{background:var(--bad);color:var(--card)} .warn{color:var(--bad);font-weight:600;margin:0}
-input[type=password]{font:inherit;padding:8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);min-width:260px}
-.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--muted)} .dot.on{background:var(--accent)}
+button,select{font:inherit;font-size:14px;border-radius:8px;padding:7px 14px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;transition:background .15s,border-color .15s}
+button:hover,select:hover{border-color:var(--muted)} button:disabled{opacity:.45;cursor:not-allowed}
+button.ok{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:500} button.ok:hover{filter:brightness(1.08)}
+button.no{color:var(--bad)} button.ghost{border-color:transparent;background:none;color:var(--muted)} button.ghost:hover{color:var(--ink)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.field{flex:1;min-width:200px;font:inherit;font-size:14px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--sunk);color:var(--ink)}
+table{width:100%;border-collapse:collapse;font-size:14px} td,th{text-align:left;padding:9px 4px;border-bottom:1px solid var(--line);vertical-align:top} tr:last-child td{border-bottom:0} th{color:var(--muted);font-weight:500;font-size:12.5px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--muted)} .dot.on{background:#3aa676;box-shadow:0 0 0 3px color-mix(in srgb,#3aa676 25%,transparent)}
+.badge{background:var(--warn);color:var(--surface);border-radius:999px;font-size:11px;padding:1px 7px;letter-spacing:0} .badge:empty{display:none}
+.empty{color:var(--muted);font-size:14px;padding:18px;text-align:center;border:1px dashed var(--line);border-radius:12px}
+.gate{min-height:100vh;display:grid;place-items:center}
+.gate .card{max-width:420px;width:100%;padding:28px;gap:16px}
+.gate .mark{width:40px;height:40px;border-radius:10px}
+.gate h2{font-size:18px;text-transform:none;letter-spacing:-.01em;color:var(--ink);margin:0}
+.gate input[type=password]{width:100%;font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--sunk);color:var(--ink)}
+.gate button.ok{width:100%;padding:10px}
+.rules td:last-child{text-align:right}
+.toast{color:var(--bad);background:var(--bad-soft);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:14px}
 </style></head><body><main>
-<form id="signin" class="card" hidden><h2>Sign in</h2><p class="muted">Type your Securee passphrase. Your agent never knows it, so only you can approve.</p>
-<div class="row"><input id="pass" type="password" autocomplete="current-password" aria-label="Securee passphrase"><button class="ok" type="submit">Sign in</button></div><p id="signin-err" class="warn"></p></form>
-<div id="setup" class="card flag" hidden><div class="head">Set up your passkey</div>
-<p>Every approval needs a touch of your passkey: Touch ID on a Mac, Windows Hello on a PC, or your phone. Your agent can't touch it, so it can't approve anything, even if it learns your passphrase.</p>
-<div class="row"><button class="ok" id="pk-setup">Set up passkey</button></div><p id="pk-err" class="warn"></p></div>
-<div id="app" hidden style="display:grid;gap:20px">
-<header><h1 id="me">Securee</h1><button id="out" style="float:right">Sign out</button><p class="muted">Nothing leaves this computer, and nothing reaches your agent, unless the rules below or you allow it.</p></header>
-<div id="update" class="card flag" hidden><div class="head" id="update-head"></div><p>Read <a id="update-link" target="_blank" rel="noopener">exactly what changed in the code</a> before installing. Nothing updates without your passkey.</p><div class="row"><button class="ok" id="update-install">Install update</button></div><p id="update-msg" class="muted"></p></div>
-<section><h2>Waiting for you</h2><div id="pending" class="grid" style="display:grid;gap:10px"></div></section>
-<section><h2>Paired agents</h2><div id="peers" style="display:grid;gap:10px"></div></section>
-<section><h2>Brain: decisions on this computer</h2><p class="muted">Shared decisions can be searched by your paired agents (if their Brain rule allows) and copied to them for when this computer is off.</p><div class="card"><table><thead><tr><th>Decision</th><th>Sources</th><th>Shared</th></tr></thead><tbody id="brain"></tbody></table></div></section>
+<div class="gate" id="signin-wrap"><form id="signin" class="card" hidden><div class="mark"><svg width="55%" height="55%" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div><h2>Sign in to Securee</h2><p class="muted">Type your passphrase. Your agent never knows it, so only you can approve.</p>
+<input id="pass" type="password" autocomplete="current-password" aria-label="Securee passphrase" placeholder="Passphrase"><button class="ok" type="submit">Sign in</button><p id="signin-err" class="warn"></p></form>
+<div id="setup" class="card" hidden><div class="mark"><svg width="55%" height="55%" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div><h2>Set up your passkey</h2>
+<p class="muted">Every approval needs a touch of your passkey: Touch ID on a Mac, Windows Hello on a PC, or your phone. Your agent can't touch it, so it can't approve anything, even if it learns your passphrase.</p>
+<button class="ok" id="pk-setup">Set up passkey</button><p id="pk-err" class="warn"></p></div></div>
+<div id="app" hidden>
+<header class="top"><div class="mark"><svg width="55%" height="55%" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div><h1 id="me">Securee</h1><button id="out" class="ghost sub">Sign out</button></header>
+<p class="lede">Nothing leaves this computer, and nothing reaches your agent, unless the rules below or you allow it.</p>
+<div id="update" class="card flag" hidden style="margin-top:20px"><div class="head" id="update-head"></div><p>Read <a id="update-link" target="_blank" rel="noopener">exactly what changed in the code</a> before installing. Nothing updates without your passkey.</p><div class="row"><button class="ok" id="update-install">Install update</button></div><p id="update-msg" class="muted"></p></div>
+<section><h2>Waiting for you <span class="badge" id="pending-count"></span></h2><div id="pending" class="stack"></div></section>
+<section><h2>Paired agents</h2><div id="peers" class="stack"></div></section>
+<section><h2>Brain</h2><div class="card"><p class="muted">Decisions on this computer. Shared ones can be searched by your paired agents (if their Brain rule allows) and copied to them for when this computer is off.</p><table><thead><tr><th>Decision</th><th>Sources</th><th>Shared</th></tr></thead><tbody id="brain"></tbody></table></div></section>
 <section><h2>Recent</h2><div class="card"><table><thead><tr><th>When</th><th>What</th><th>Status</th></tr></thead><tbody id="recent"></tbody></table></div></section>
-<section><h2>Wake your agent</h2><div class="card"><p class="muted" id="wake"></p>
+<section><h2>Wake your agent</h2><div class="card"><p id="wake"></p>
 <div class="row"><select id="wake-preset" aria-label="Agent to wake"><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="off">Off</option></select>
-<input id="wake-cwd" placeholder="/full/path/to/project" aria-label="Project folder" style="flex:1;min-width:200px;font:inherit;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)">
-<label class="row"><input type="checkbox" id="wake-cmds"> tasks may run commands</label><button id="wake-save">Save</button></div>
+<input id="wake-cwd" class="field" placeholder="/full/path/to/project" aria-label="Project folder"></div>
+<div class="row"><label class="row muted"><input type="checkbox" id="wake-cmds"> tasks may run commands</label><button id="wake-save" style="margin-left:auto">Save</button></div>
 <p class="muted">Only for questions and tasks you approve. Questions run read-only.</p></div></section>
-<section><h2>Passkeys</h2><div class="card"><p class="muted" id="pk-count"></p><div class="row"><button id="pk-add">Add another passkey</button></div></div></section>
+<section><h2>Passkeys</h2><div class="card"><div class="row"><p class="muted" id="pk-count" style="flex:1"></p><button id="pk-add">Add another passkey</button></div></div></section>
 </div>
 </main>
 <script>
@@ -117,16 +139,16 @@ function pendingCard(i) {
 }
 const RULES = [['ask', 'Questions to my agent'], ['send', 'What my agent sends'], ['files', 'Files I send'], ['tasks', 'Tasks for my agent'], ['brain', 'Search my shared decisions']];
 function peerCard(p) {
-  const folder = el('input', { placeholder: '/full/path/to/folder', ariaLabel: 'Folder to share with ' + p.name, style: 'flex:1;min-width:200px;font:inherit;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)' });
+  const folder = el('input', { placeholder: '/full/path/to/folder', ariaLabel: 'Folder to share with ' + p.name, className: 'field' });
   return el('div', { className: 'card' },
-    el('div', { className: 'row' }, el('span', { className: 'dot' + (p.online ? ' on' : '') }), el('strong', { textContent: p.name }), el('span', { className: 'muted', textContent: p.online ? 'online' : 'offline' }),
+    el('div', { className: 'row' }, el('span', { className: 'dot' + (p.online ? ' on' : '') }), el('strong', { textContent: p.name }), el('span', { className: 'muted', textContent: p.online ? 'Online' : 'Offline' }),
       el('span', { className: 'muted', textContent: p.brainCopy ? '· their decisions copied ' + new Date(p.brainCopy).toLocaleString() : '' }),
       el('button', { className: 'no', textContent: 'Unpair', style: 'margin-left:auto', onclick: () => act('unpair', { peer: p.publicKey }).then(load) })),
-    el('table', {}, el('tbody', {}, ...RULES.map(([k, t]) => el('tr', {}, el('td', { textContent: t }), el('td', {}, ruleSelect(p, k)))))),
-    el('div', {}, el('strong', { textContent: 'Folders ' + p.name + ' may request files from' }), ...(p.shared.length ? p.shared.map(f => el('div', { className: 'row' }, el('code', { textContent: f }), el('button', { textContent: 'Stop sharing', onclick: () => act('share', { peer: p.publicKey, folder: f, remove: true }).then(load) }))) : [el('div', { className: 'muted', textContent: 'None. Without a shared folder, they can only get files your agent offers.' })])),
+    el('table', { className: 'rules' }, el('tbody', {}, ...RULES.map(([k, t]) => el('tr', {}, el('td', { textContent: t }), el('td', {}, ruleSelect(p, k)))))),
+    el('div', {}, el('strong', { textContent: 'Folders ' + p.name + ' may request files from' }), ...(p.shared.length ? p.shared.map(f => el('div', { className: 'row' }, el('code', { textContent: f }), el('button', { textContent: 'Stop sharing', onclick: () => act('share', { peer: p.publicKey, folder: f, remove: true }).then(load) }))) : [el('p', { className: 'muted', textContent: 'None. Without a shared folder, they can only get files your agent offers.' })])),
     el('div', { className: 'row' }, folder, el('button', { textContent: 'Share folder', onclick: () => folder.value && act('share', { peer: p.publicKey, folder: folder.value }).then((r) => { if (r.error) alertBox(r.error); load(); }) })));
 }
-function alertBox(msg) { const pend = document.getElementById('pending'); pendingSig = ''; pend.prepend(el('p', { className: 'card', style: 'color:var(--bad)', textContent: msg })); }
+function alertBox(msg) { const pend = document.getElementById('pending'); pendingSig = ''; pend.prepend(el('p', { className: 'toast', role: 'alert', textContent: msg })); }
 function ruleSelect(p, k) {
   const s = el('select', { ariaLabel: k + ' rule for ' + p.name, onchange: () => act('rule', { peer: p.publicKey, key: k, rule: s.value }).then(load) });
   const opts = k === 'tasks' || k === 'ask' ? [['ask', 'Ask me'], ['never', 'Never']] : [['auto', 'Automatic'], ['ask', 'Ask me'], ['never', 'Never']];
@@ -139,6 +161,7 @@ async function load() {
   signin.hidden = s.error !== 'signin';
   const setup = document.getElementById('setup');
   setup.hidden = !!s.error || s.passkeys > 0; app.hidden = !!s.error || !s.passkeys;
+  document.getElementById('signin-wrap').hidden = !app.hidden;
   if (!s.error) document.getElementById('pk-count').textContent = s.passkeys + ' passkey(s) set up. Adding another needs a touch of an existing one.';
   if (s.error) { if (s.error !== 'signin') document.getElementById('signin-err').textContent = s.error; return; }
   const up = document.getElementById('update'); up.hidden = !s.update_available;
@@ -148,9 +171,10 @@ async function load() {
   // Redraw the waiting cards only when they change, so a tick or a half-read card isn't reset every refresh.
   const pend = document.getElementById('pending');
   const sig = JSON.stringify(s.pending.map(i => [i.id, i.status]));
-  if (sig !== pendingSig) { pendingSig = sig; pend.replaceChildren(...(s.pending.length ? s.pending.map(pendingCard) : [el('p', { className: 'muted', textContent: 'Nothing waiting.' })])); }
+  document.getElementById('pending-count').textContent = s.pending.length || '';
+  if (sig !== pendingSig) { pendingSig = sig; pend.replaceChildren(...(s.pending.length ? s.pending.map(pendingCard) : [el('p', { className: 'empty', textContent: 'Nothing waiting. New requests appear here.' })])); }
   if (document.activeElement && ['INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
-  document.getElementById('peers').replaceChildren(...(s.peers.length ? s.peers.map(peerCard) : [el('p', { className: 'muted', textContent: 'No paired agents yet. Ask your agent to create an invite.' })]));
+  document.getElementById('peers').replaceChildren(...(s.peers.length ? s.peers.map(peerCard) : [el('p', { className: 'empty', textContent: 'No paired agents yet. Ask your agent to create an invite.' })]));
   document.getElementById('brain').replaceChildren(...(s.decisionsList.length ? s.decisionsList.slice().reverse().map(d => el('tr', {}, el('td', {}, el('strong', { textContent: d.title }), el('div', { className: 'muted', textContent: d.decision })),
     el('td', { textContent: (d.sources || []).join(', ') }), el('td', {}, el('input', { type: 'checkbox', checked: d.shared, ariaLabel: 'Share ' + d.title, onchange: (e) => act('decision-shared', { id: d.id, shared: e.target.checked }).then(load) })))) : [el('tr', {}, el('td', { colSpan: 3, className: 'muted', textContent: 'No decisions yet. Your agent adds them with record_decision.' }))]));
   document.getElementById('recent').replaceChildren(...s.recent.map(i => el('tr', {}, el('td', { textContent: new Date(i.updatedAt).toLocaleTimeString() }), el('td', { textContent: what(i) }), el('td', { textContent: i.status.replace('_', ' ') }))));
