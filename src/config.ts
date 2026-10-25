@@ -13,7 +13,11 @@ export async function moveOldHome(): Promise<string | null> {
   const port = (() => { try { return (JSON.parse(fs.readFileSync(path.join(old, 'settings.json'), 'utf8')) as { port?: number }).port ?? DEFAULT_PORT; } catch { return DEFAULT_PORT; } })();
   const running = await fetch(`http://127.0.0.1:${port}/ui`, { signal: AbortSignal.timeout(1500) }).then(() => true, () => false);
   if (running) throw new Error('The old Securee is still running. Close its window (or stop it), then run this again: your data moves to ~/.secure.');
-  fs.renameSync(old, HOME);
+  try { fs.renameSync(old, HOME); } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') throw e;
+    throw new Error(`Could not move ${old}: something still uses it, usually Claude Code or Codex running the old Securee tools. Close Claude Code and Codex completely (or restart the computer), then run this again.`);
+  }
   return `Moved your data from ${old} to ${HOME}: same keys, pairings and passphrase.`;
 }
 
