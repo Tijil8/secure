@@ -18,11 +18,11 @@ npx securee start --name my-laptop
 
 ## Updates
 
-Securee looks on npm for a newer version when it starts and every few hours. It never installs one by itself:
+Securee looks on npm for a newer version when it starts, every few hours, and when you open the approval page (at most once an hour, or click **Check for updates**). It never installs one by itself:
 
-1. Your agent tells you when you ask it anything about Securee, and the approval page shows a banner.
-2. The banner links to that version's code on npm, so you can read it before installing.
-3. You click **Install update** and touch your passkey. Then close the Securee window and run `npx securee start` again.
+1. Your agent tells you when you ask it anything about Securee, and the approval page shows a banner with a link to that version's code on npm.
+2. You click **Install update** and touch your passkey.
+3. Securee installs it and restarts itself in the same window. It hands the unlocked key and your page sign-in to the new version over a private channel between the two processes (nothing is written to disk), so you don't type the passphrase again. The page reconnects by itself.
 
 ## Pair two computers
 
@@ -136,4 +136,4 @@ Data lives in `~/.securee` (`SECUREE_HOME` to change it); `audit.jsonl` records 
 - The approval page, real Touch ID / Windows Hello / phone passkeys, and the `claude` and `codex` wake presets have not been tried by hand yet.
 - The relay has only run on this Mac; it has not been put on a server.
 - The per-minute message limit is in the code but not covered by the test (the waiting-items cap is).
-- The npm install and update flow was tested against a local stand-in for the npm registry (first install, update found, update installed, restart on the new version). It has not run against the real npm registry yet, because nothing is published.
+- The one-click update (install, restart in the same window, same sign-in) was tested against a local stand-in for the npm registry, not yet with a real published update.

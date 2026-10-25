@@ -17,6 +17,9 @@ export function currentVersion(): string {
   return (JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8')) as { version: string }).version;
 }
 
+/** The version of the code running now; read once, because an update replaces the files on disk. */
+export const RUNNING_VERSION = currentVersion();
+
 export function installedVersion(): string | null {
   try { return (JSON.parse(fs.readFileSync(path.join(APP_DIR, 'node_modules', PKG, 'package.json'), 'utf8')) as { version: string }).version; } catch { return null; }
 }
@@ -47,7 +50,7 @@ export const changesUrl = (_from: string, to: string) => `https://www.npmjs.com/
 export interface UpdateInfo { current: string; latest: string; changes: string }
 
 export async function checkUpdate(): Promise<UpdateInfo | null> {
-  const current = runningAs() === 'app' ? installedVersion() ?? currentVersion() : currentVersion();
+  const current = RUNNING_VERSION;
   const latest = await latestVersion();
   return latest && newer(latest, current) ? { current, latest, changes: changesUrl(current, latest) } : null;
 }

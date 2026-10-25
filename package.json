@@ -1,6 +1,6 @@
 {
   "name": "securee",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Let AI agents on different computers and platforms talk to each other over a direct encrypted link, with both people's consent.",
   "homepage": "https://www.npmjs.com/package/securee",
   "type": "module",

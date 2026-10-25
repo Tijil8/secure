@@ -41,6 +41,16 @@ export function unlock(passphrase: string): void {
   key = derive(passphrase, Buffer.from(v.salt, 'hex'));
 }
 
+/** For handing the unlocked key to the next version after an update, over a private IPC channel (never disk). */
+export function exportKey(): string { return requireKey().toString('hex'); }
+
+export function useKey(hex: string): void {
+  const v = JSON.parse(fs.readFileSync(file('vault.json'), 'utf8')) as VaultFile;
+  const k = Buffer.from(hex, 'hex');
+  if (k.length !== 32 || !crypto.timingSafeEqual(Buffer.from(checkOf(k), 'hex'), Buffer.from(v.check, 'hex'))) throw new Error('The handed-over key does not match this computer.');
+  key = k;
+}
+
 function requireKey(): Buffer {
   if (!key) throw new Error('Securee is locked.');
   return key;

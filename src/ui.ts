@@ -63,6 +63,7 @@ table{width:100%;border-collapse:collapse;font-size:14px} td,th{text-align:left;
 <p id="wake-last" class="muted" hidden></p>
 <div class="row"><label class="row muted"><input type="checkbox" id="wake-cmds"> tasks may run commands</label><button id="wake-save" style="margin-left:auto">Save</button></div>
 <p class="muted">Only for questions and tasks you approve. Questions run read-only.</p></div></section>
+<section><h2>Updates</h2><div class="card"><div class="row"><p class="muted" id="version" style="flex:1"></p><button id="update-check">Check for updates</button></div></div></section>
 <section><h2>Passkeys</h2><div class="card"><div class="row"><p class="muted" id="pk-count" style="flex:1"></p><button id="pk-add">Add another passkey</button></div></div></section>
 </div>
 </main>
@@ -102,6 +103,8 @@ async function register(start) {
 document.getElementById('pk-setup').onclick = () => register(() => api('/human/passkey/options', {})).then(load, (e) => { document.getElementById('pk-err').textContent = e.message; });
 document.getElementById('pk-add').onclick = () => register(() => act('add-passkey', {})).then(load, (e) => alertBox(e.message));
 document.getElementById('update-install').onclick = () => { const v = document.getElementById('update-install').dataset.version; document.getElementById('update-msg').textContent = 'Installing…'; act('update', { version: v }).then(r => { document.getElementById('update-msg').textContent = r && !r.error ? 'Installed ' + r.installed + '. ' + r.next : ''; }); };
+setInterval(() => { if (/restarting/.test(document.getElementById('update-msg').textContent) && lastState.version) api('/human/state').then((s) => { if (s.version && s.version !== lastState.version) location.reload(); }, () => {}); }, 1500);
+document.getElementById('update-check').onclick = () => { const v = document.getElementById('version'); v.textContent = 'Checking npm…'; api('/human/check-update', {}).then((r) => { v.textContent = r.update_available ? 'Securee ' + r.update_available.latest + ' is available: see the banner at the top.' : 'You have the latest version (' + (lastState.version || '') + ').'; load(); }, () => { v.textContent = 'Could not reach npm. Try again later.'; }); };
 document.getElementById('wake-preset').onchange = (e) => { document.getElementById('wake-line').hidden = e.target.value !== 'custom'; };
 document.getElementById('wake-save').onclick = () => { const preset = document.getElementById('wake-preset').value; act('wake', { preset, cwd: document.getElementById('wake-cwd').value || '/', line: document.getElementById('wake-line').value, allowCommands: document.getElementById('wake-cmds').checked }).then(load); };
 const el = (tag, props = {}, ...kids) => { const e = document.createElement(tag); Object.assign(e, props); for (const k of kids) e.append(k); return e; };
@@ -170,6 +173,7 @@ async function load() {
   if (!s.error) document.getElementById('pk-count').textContent = s.passkeys + ' passkey(s) set up. Adding another needs a touch of an existing one.';
   if (s.error) { if (s.error !== 'signin') document.getElementById('signin-err').textContent = s.error; return; }
   lastState = s;
+  const vEl = document.getElementById('version'); if (!/Checking|available|latest|reach/.test(vEl.textContent)) vEl.textContent = 'This computer runs Securee ' + s.version + '.';
   const wl = document.getElementById('wake-last'); wl.hidden = !s.wakeLast;
   if (s.wakeLast) { wl.textContent = new Date(s.wakeLast.at).toLocaleTimeString() + ' · ' + s.wakeLast.message; wl.style.color = s.wakeLast.ok ? '' : 'var(--bad)'; }
   const up = document.getElementById('update'); up.hidden = !s.update_available;
@@ -187,6 +191,6 @@ async function load() {
     el('td', { textContent: (d.sources || []).join(', ') }), el('td', {}, el('input', { type: 'checkbox', checked: d.shared, ariaLabel: 'Share ' + d.title, onchange: (e) => act('decision-shared', { id: d.id, shared: e.target.checked }).then(load) })))) : [el('tr', {}, el('td', { colSpan: 3, className: 'muted', textContent: 'No decisions yet. Your agent adds them with record_decision.' }))]));
   document.getElementById('recent').replaceChildren(...s.recent.map(i => el('tr', {}, el('td', { textContent: new Date(i.updatedAt).toLocaleTimeString() }), el('td', { textContent: what(i) }), el('td', { textContent: i.status.replace('_', ' ') }))));
 }
-load(); setInterval(load, 2000);
+load(); setInterval(() => load().catch(() => {}), 2000);
 </script></body></html>`;
 }

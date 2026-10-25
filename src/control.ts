@@ -27,10 +27,11 @@ type Handler = (body: Record<string, unknown>, url: URL, session: string) => Pro
 
 /** Human sign-ins live only in this process's memory; a restart signs everyone out. */
 class Sessions {
-  private tokens = new Map<string, number>();
+  private tokens: Map<string, number>;
   private failures = 0;
   private lockedUntil = 0;
-  constructor(private limits: Limits) {}
+  constructor(private limits: Limits, carried: Array<[string, number]> = []) { this.tokens = new Map(carried); }
+  carry(): Array<[string, number]> { return [...this.tokens].filter(([, exp]) => exp > Date.now()); }
 
   login(passphrase: string): string {
     if (Date.now() < this.lockedUntil) throw new Error(`Too many wrong passphrases. Try again in ${Math.ceil((this.lockedUntil - Date.now()) / 1000)} s.`);
@@ -52,8 +53,10 @@ class Sessions {
   logout(t: string): void { this.tokens.delete(t); }
 }
 
-export function startControl(link: Link, port: number, agentKey: string): Promise<http.Server> {
-  const sessions = new Sessions(link.settings.limits);
+export interface Control { server: http.Server; sessions: () => Array<[string, number]> }
+
+export function startControl(link: Link, port: number, agentKey: string, carriedSessions: Array<[string, number]> = []): Promise<Control> {
+  const sessions = new Sessions(link.settings.limits, carriedSessions);
   const passkeys = new Passkeys(port);
   // Anything that lets something reach the agent or leave the computer, or loosens a rule, needs a passkey touch for that exact action.
   const protectedActions: Record<string, (b: Record<string, unknown>, session: string) => unknown> = {
@@ -87,7 +90,8 @@ export function startControl(link: Link, port: number, agentKey: string): Promis
     'GET /agent/brain-copy': (_b, u) => link.searchCopy(link.store.peerByName(u.searchParams.get('peer') ?? '')?.publicKey ?? '', u.searchParams.get('q') ?? ''),
   };
   const human: Record<string, Handler> = {
-    'GET /human/state': () => ({ ...link.status(), wakeLast: link.waker.last, passkeys: passkeys.count, pending: link.pending(), recent: link.store.items.slice(-40).reverse(), decisionsList: link.brain.mine }),
+    'POST /human/check-update': async () => ({ update_available: await link.lookForUpdate() }),
+    'GET /human/state': () => (link.lookForUpdateSoon(), { ...link.status(), wakeLast: link.waker.last, passkeys: passkeys.count, pending: link.pending(), recent: link.store.items.slice(-40).reverse(), decisionsList: link.brain.mine }),
     'POST /human/deny': (b) => link.deny(str(b.id, 'id')),
     'GET /human/decisions': () => link.brain.mine,
     'GET /human/audit': () => verifyAudit(),
@@ -149,7 +153,7 @@ export function startControl(link: Link, port: number, agentKey: string): Promis
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => resolve(server));
+    server.listen(port, '127.0.0.1', () => resolve({ server, sessions: () => sessions.carry() }));
   });
 }
 

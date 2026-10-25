@@ -14,7 +14,7 @@ import { blockSecrets, steeringIn } from './scan.js';
 import { CHUNK_BYTES, type Artifact, type Message } from './protocol.js';
 import { audit, newId, Store, type Item, type ItemKind, type Peer, type Rule, type RuleKey } from './store.js';
 import { describeWake, readWake, saveWake, Waker, type Wake } from './waker.js';
-import { checkUpdate, currentVersion, installedVersion, installVersion, runningAs, type UpdateInfo } from './update.js';
+import { checkUpdate, installVersion, RUNNING_VERSION, runningAs, type UpdateInfo } from './update.js';
 
 const INVITE_HOURS = 24;
 const LABEL: Record<ItemKind, string> = { pair: 'pairing', ask: 'question', reply: 'answer', file_request: 'file request', file: 'file', task: 'task', task_update: 'task result', brain_query: 'brain search', brain_result: 'brain results' };
@@ -24,7 +24,7 @@ const isMac = process.platform === 'darwin', isWin = process.platform === 'win32
 
 interface Incoming { fd: number; tmp: string; dest: string; item: string; bytes: number; expected: number; sha256: string }
 
-export class Link extends EventEmitter<{ item: [Item] }> {
+export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
   readonly store: Store;
   readonly brain = new Brain();
   readonly keys: KeyPair = loadOrCreateIdentity();
@@ -37,6 +37,7 @@ export class Link extends EventEmitter<{ item: [Item] }> {
   private sweeper: NodeJS.Timeout | null = null;
   private updater: NodeJS.Timeout | null = null;
   update: UpdateInfo | null = null;
+  private lastUpdateCheck = 0;
 
   constructor(readonly settings: Settings) {
     super();
@@ -62,19 +63,26 @@ export class Link extends EventEmitter<{ item: [Item] }> {
   /** Only the pinned app copy updates itself; a source folder updates with git pull. */
   async lookForUpdate(): Promise<UpdateInfo | null> {
     if (runningAs() !== 'app') return null;
+    this.lastUpdateCheck = Date.now();
     this.update = await checkUpdate();
     if (this.update) audit('update_available', { ...this.update });
     return this.update;
   }
 
+  /** The page asks on every refresh; this looks on npm at most once per updateCheckOnOpenMinutes. */
+  lookForUpdateSoon(): void {
+    if (Date.now() - this.lastUpdateCheck > this.settings.limits.updateCheckOnOpenMinutes * 60_000) void this.lookForUpdate();
+  }
+
   /** Called only through a passkey-approved action on the page. */
-  installUpdate(version: string): { installed: string; next: string } {
+  installUpdate(version: string): { installed: string; next: string; restarting: boolean } {
     if (runningAs() !== 'app') throw new Error('This Securee runs from a source folder: update it with git pull and npm run build.');
     if (!this.update || this.update.latest !== version) throw new Error('That version is not the update on offer. Reload the page.');
     installVersion(version);
     audit('update_installed', { from: this.update.current, to: version });
     this.update = null;
-    return { installed: version, next: 'Close the Securee window and run "npx securee start" again to use the new version.' };
+    setTimeout(() => this.emit('restart'), 300);
+    return { installed: version, restarting: true, next: 'Securee is restarting with the new version in the same window. This page reconnects by itself.' };
   }
 
   /** Declines anything that waited for the person longer than the limit, so old requests don't pile up. */
@@ -91,7 +99,7 @@ export class Link extends EventEmitter<{ item: [Item] }> {
     return {
       name: this.settings.name,
       publicKey: this.me,
-      version: runningAs() === 'app' ? installedVersion() ?? currentVersion() : currentVersion(),
+      version: RUNNING_VERSION,
       update_available: this.update ? { ...this.update, how: 'Your user installs it on the Securee page (it needs their passkey), then restarts the Securee window.' } : null,
       relay: this.settings.relay ? `${this.settings.relay.slice(0, 16)}… (peers can't see this computer's IP)` : 'none: direct connection, paired peers can see this computer\'s IP',
       wake: describeWake(readWake()),

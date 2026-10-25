@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { DEFAULT_PORT, ensureHome, file, HOME, readJson, readSettings, requireSettings, writeJson } from './config.js';
-import { loadOrCreateAgentKey, startControl } from './control.js';
+import { loadOrCreateAgentKey, startControl, type Control } from './control.js';
 import { loadOrCreateIdentity, newIdentity } from './identity.js';
 import { Link } from './link.js';
 import HyperDHT from 'hyperdht';
@@ -17,7 +17,7 @@ import { APP_DIR, appCli, currentVersion, installedVersion, installVersion, newe
 import { spawn } from 'node:child_process';
 import { readPassphrase } from './prompt.js';
 import { audit, Store, verifyAudit } from './store.js';
-import { createVault, MIN_PASSPHRASE, unlock, vaultExists } from './vault.js';
+import { createVault, exportKey, MIN_PASSPHRASE, unlock, useKey, vaultExists } from './vault.js';
 
 const [cmd, ...args] = process.argv.slice(2);
 const CLI = fileURLToPath(import.meta.url);
@@ -99,10 +99,13 @@ async function setUp(name: string): Promise<void> {
   console.log(`Set up "${name}" in ${HOME} (key ${kp.publicKey.toString('hex').slice(0, 16)}…)`);
 }
 
-async function runDaemon(settings: NonNullable<ReturnType<typeof readSettings>>): Promise<void> {
+async function runDaemon(settings: NonNullable<ReturnType<typeof readSettings>>, carriedSessions: Array<[string, number]> = []): Promise<void> {
   const key = loadOrCreateAgentKey();
   const link = new Link(settings);
-  await startControl(link, settings.port, key).catch((e: NodeJS.ErrnoException) => {
+  let control: Control | null = null;
+  const stop = async () => { await link.stop(); process.exit(0); };
+  link.on('restart', () => { if (control) void restartInPlace(link, control, stop); });
+  control = await startControl(link, settings.port, key, carriedSessions).catch((e: NodeJS.ErrnoException) => {
     throw new Error(e.code === 'EADDRINUSE' ? `Securee is already running on this computer (port ${settings.port}). Use that window, or close it first.` : e.message);
   });
   await link.start();
@@ -113,9 +116,29 @@ async function runDaemon(settings: NonNullable<ReturnType<typeof readSettings>>)
     const warn = (it.data?.warnings as string[] | undefined)?.length ? `\n  WARNING: this ${(it.data!.warnings as string[]).join('; ')}` : '';
     console.log(`\n[needs you] ${it.kind} ${it.direction === 'in' ? 'from' : 'to'} ${it.peerName}: ${it.text.slice(0, 120)}${warn}\n  approve on http://localhost:${settings.port}/ui`);
   });
-  const stop = async () => { await link.stop(); process.exit(0); };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
+}
+
+/** After a passkey-approved update: stop, start the new version in this same window, and hand it the unlocked key and page sign-ins over a private channel. */
+async function restartInPlace(link: Link, control: Control, stop: () => Promise<void>): Promise<void> {
+  console.log('\nUpdate installed. Restarting Securee with the new version…');
+  const handoff = { key: exportKey(), sessions: control.sessions() };
+  process.off('SIGINT', stop); process.off('SIGTERM', stop);
+  await link.stop();
+  control.server.closeAllConnections();
+  await new Promise<void>((resolve) => control.server.close(() => resolve()));
+  const child = spawn(process.execPath, [appCli(), 'daemon', '--handoff'], { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] });
+  child.send(handoff, () => child.disconnect());
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => child.kill(sig));
+  child.on('exit', (code) => process.exit(code ?? 0));
+}
+
+function takeHandoff(): Promise<{ key: string; sessions: Array<[string, number]> }> {
+  return new Promise((resolve, reject) => {
+    if (!process.send) return reject(new Error('--handoff is only used by Securee itself after an update.'));
+    process.once('message', (m) => resolve(m as { key: string; sessions: Array<[string, number]> }));
+  });
 }
 
 async function main(): Promise<void> {
@@ -148,6 +171,12 @@ async function main(): Promise<void> {
     }
     case 'daemon': {
       const settings = requireSettings();
+      if (args.includes('--handoff')) {
+        const h = await takeHandoff();
+        useKey(h.key);
+        await runDaemon(settings, h.sessions);
+        return;
+      }
       unlock(await readPassphrase('Securee passphrase: '));
       await runDaemon(settings);
       return;
