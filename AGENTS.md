@@ -50,7 +50,7 @@ If you are not Claude Code or Codex, the command printed how to add Securee to o
 
 ## 5. When the person says "connect Securee"
 
-First call `whoami`. If it fails because Securee isn't running, tell them: "Open Terminal (Mac) or PowerShell (Windows) and run: npx securee start". If it shows `update_available`, tell them the new version, give them the `changes` link (the exact code changes), and say: "Install it on your Securee page with Install update and your passkey, then close the Securee window and run npx securee start again." Then continue.
+First call `whoami`. If it fails because Securee isn't running, tell them: "Open Terminal (Mac) or PowerShell (Windows) and run: npx securee start". If it shows `update_available`, tell them the new version, give them the `changes` link (the exact code changes), and say: "On your Securee page, click Update, read what's new, and install it with your passkey. Securee restarts by itself." Then continue.
 
 
 Ask: "Do you have an invite code from the other computer?"

@@ -14,7 +14,7 @@ export interface Permissions {
   send: Rule;
   /** Files leave this computer: only from shared folders, never secrets. */
   files: Rule;
-  /** Tasks this peer asks my agent to run. */
+  /** Tasks this peer asks my agent to run. Tasks can change things, so they always ask (or never). */
   tasks: Rule;
   /** This peer may search my shared decisions and keep an offline copy of them. */
   brain: Rule;
@@ -25,13 +25,20 @@ export const DEFAULT_PERMISSIONS: Permissions = { ask: 'ask', send: 'ask', files
 export const RULE_KEYS = ['ask', 'send', 'files', 'tasks', 'brain'] as const;
 export type RuleKey = typeof RULE_KEYS[number];
 
+/** What my agent may read for this peer: only the shared folders (enforced by the agent's sandbox), or the whole computer. */
+export type Reach = 'folders' | 'computer';
+/** What my agent may use to answer this peer: only file reading, or every tool it has (its MCP servers too). */
+export type Tools = 'files' | 'all';
+
 export interface Peer {
   publicKey: string;
   name: string;
   pairedAt: string;
   permissions: Permissions;
-  /** Folders this peer may request files from. */
+  /** Folders this peer may request files from, and the only ones my agent reads for it when reach is 'folders'. */
   shared: string[];
+  reach: Reach;
+  tools: Tools;
 }
 
 export interface Invite { secret: string; createdAt: string; expiresAt: string }
@@ -69,7 +76,11 @@ export const newId = () => crypto.randomBytes(8).toString('hex');
 const FINISHED: ItemStatus[] = ['sent', 'answered', 'denied', 'failed', 'delivered'];
 
 export class Store {
-  peers = readSealed<Peer[]>('peers.sealed', []).map((p) => ({ ...p, permissions: { ...DEFAULT_PERMISSIONS, ...p.permissions }, shared: p.shared ?? [] }));
+  peers = readSealed<Peer[]>('peers.sealed', []).map((p) => {
+    const permissions = { ...DEFAULT_PERMISSIONS, ...p.permissions };
+    if (permissions.tasks === 'auto') permissions.tasks = 'ask';
+    return { ...p, permissions, shared: p.shared ?? [], reach: p.reach ?? 'folders', tools: p.tools ?? 'files' };
+  });
   invites = readSealed<Invite[]>('invites.sealed', []);
   joins = readSealed<Join[]>('joins.sealed', []);
   items = readSealed<Item[]>('items.sealed', []);
@@ -85,7 +96,7 @@ export class Store {
   addPeer(publicKey: string, name: string): Peer {
     const existing = this.peer(publicKey);
     if (existing) { existing.name = name; this.save(); return existing; }
-    const p: Peer = { publicKey, name, pairedAt: now(), permissions: { ...DEFAULT_PERMISSIONS }, shared: [] };
+    const p: Peer = { publicKey, name, pairedAt: now(), permissions: { ...DEFAULT_PERMISSIONS }, shared: [], reach: 'folders', tools: 'files' };
     this.peers.push(p);
     this.save();
     return p;

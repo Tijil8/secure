@@ -1,19 +1,25 @@
-// What may leave this computer: files only from shared folders, never secrets, never through symlinks out of the folder.
+// What may leave this computer: files only from the folders (or whole computer) the person allowed, never through symlinks out of them. Secret-looking files need the person's review.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
+import { HOME } from './config.js';
 import { SECRETS as SECRET_PATTERNS } from './scan.js';
 
-const BLOCKED_NAMES = [/^\.env(\..*)?$/i, /\.pem$/i, /\.key$/i, /\.p12$/i, /\.pfx$/i, /^id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/i, /credentials/i, /secret/i, /\.kdbx$/i, /^\.npmrc$/i, /^\.netrc$/i, /^\.pgpass$/i];
-const BLOCKED_DIRS = new Set(['.git', '.ssh', '.aws', '.gnupg', '.securee', 'node_modules']);
+const SENSITIVE_NAMES = [/^\.env(\..*)?$/i, /\.pem$/i, /\.key$/i, /\.p12$/i, /\.pfx$/i, /^id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/i, /credentials/i, /secret/i, /\.kdbx$/i, /^\.npmrc$/i, /^\.netrc$/i, /^\.pgpass$/i];
+const SENSITIVE_DIRS = new Set(['.ssh', '.aws', '.gnupg', '.kube', '.docker', '.azure', '.config/gcloud']);
 
 export interface FileCheck { ok: boolean; abs: string; bytes: number; sha256: string; flags: string[]; reason?: string }
+
+/** Securee's own data (keys, vault, messages) never leaves, whatever the person allowed. */
+const secureeHome = () => { try { return fs.realpathSync(HOME); } catch { return path.resolve(HOME); } };
+const isSecureeData = (real: string) => { const h = secureeHome(); return real === h || real.startsWith(h + path.sep); };
 
 /** Resolves a path inside one of the shared folders and checks it; never follows a link outside them. */
 export function checkFile(requested: string, folders: string[], maxBytes: number): FileCheck {
   const fail = (reason: string, abs = ''): FileCheck => ({ ok: false, abs, bytes: 0, sha256: '', flags: [], reason });
-  if (!folders.length) return fail('No folders are shared with this agent.');
+  if (!folders.length) return fail('No folders are shared with this agent, and it does not have access to the whole computer.');
   let inside = false;
   for (const folder of folders) {
     const root = fs.realpathSync(folder);
@@ -22,21 +28,23 @@ export function checkFile(requested: string, folders: string[], maxBytes: number
     let real: string;
     try { real = fs.realpathSync(candidate); } catch { continue; }
     if (real !== root && !real.startsWith(root + path.sep)) continue;
-    const parts = path.relative(root, real).split(path.sep);
-    if (parts.some((p) => BLOCKED_DIRS.has(p))) return fail('That file is inside a folder that is never shared (.git, .ssh, keys…).', real);
+    if (isSecureeData(real)) return fail("That is Securee's own data (keys and messages); it never leaves this computer.", real);
+    const rel = path.relative(os.homedir(), real).split(path.sep).join('/');
     const name = path.basename(real);
-    if (BLOCKED_NAMES.some((r) => r.test(name))) return fail(`"${name}" looks like a secrets file, so it is never sent.`, real);
     const st = fs.statSync(real);
     if (!st.isFile()) return fail('That path is a folder, not a file.', real);
     if (st.size > maxBytes) return fail(`The file is ${mb(st.size)}, over this computer's limit of ${mb(maxBytes)}.`, real);
-    const flags = scanSecrets(real);
-    if (flags.length) return fail(`The file contains what looks like a secret (${flags.join(', ')}), so it is never sent.`, real);
-    return { ok: true, abs: real, bytes: st.size, sha256: hashFile(real), flags: [] };
+    const flags: string[] = [];
+    if ([...SENSITIVE_DIRS].some((d) => rel === d || rel.startsWith(`${d}/`) || rel.includes(`/${d}/`))) flags.push('is inside a folder that holds keys or logins');
+    if (SENSITIVE_NAMES.some((r) => r.test(name))) flags.push(`"${name}" looks like a secrets file`);
+    const found = scanSecrets(real);
+    if (found.length) flags.push(`contains what looks like a secret (${found.join(', ')})`);
+    return { ok: true, abs: real, bytes: st.size, sha256: hashFile(real), flags };
   }
   return fail(inside ? 'That file does not exist in the folders shared with you.' : 'That file is not inside a folder shared with this agent.');
 }
 
-/** Checks a file this agent itself offers; the same secret rules, without the shared-folder rule. */
+/** Checks a file this agent itself offers; the same rules, without the shared-folder rule. */
 export function checkOwnFile(p: string, maxBytes: number): FileCheck {
   const abs = path.resolve(p);
   if (!fs.existsSync(abs)) return { ok: false, abs, bytes: 0, sha256: '', flags: [], reason: 'That file does not exist.' };

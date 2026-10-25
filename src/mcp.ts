@@ -41,7 +41,7 @@ export async function runMcp(): Promise<void> {
   const safe = <A>(fn: (a: A) => Promise<ReturnType<typeof out>>) => async (a: A) => {
     try { return await fn(a); } catch (e) { return { ...out(e instanceof Error ? e.message : String(e)), isError: true }; }
   };
-  const sent = (it: R, what: string) => ({ id: it.id, status: it.status, note: it.status === 'awaiting_human' ? `Waiting for your user to approve sending this ${what} on the Securee page.` : 'Sent, or queued until the other computer is online.' });
+  const sent = (it: R, what: string) => ({ id: it.id, status: it.status, note: it.status === 'awaiting_human' ? `Waiting for your user to approve sending this ${what} on the Securee page${(it.data?.warnings as string[] | undefined)?.length ? ` (it ${(it.data!.warnings as string[]).join('; ')})` : ''}.` : 'Sent, or queued until the other computer is online.' });
   const wait = (id: string, s = 0) => call('GET', `/agent/wait?id=${encodeURIComponent(id)}&timeout=${s}`) as Promise<{ item: R; result: R | null; held: boolean }>;
   const failed = (item: R) => item.status === 'failed' || item.status === 'denied' ? { status: item.status, reason: item.note ?? 'Declined.' } : null;
   const waitSeconds = z.number().int().min(0).max(300).optional().describe('How long to wait for the result (default 0)');

@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { Brain, search } from './brain.js';
@@ -10,10 +11,10 @@ import { checkFile, checkOwnFile, hashFile } from './guard.js';
 import { loadOrCreateIdentity, safetyNumber, sign, verify, type KeyPair } from './identity.js';
 import { decodeInvite, encodeInvite, newSecret, sameSecret } from './invite.js';
 import { Net } from './net.js';
-import { blockSecrets, steeringIn } from './scan.js';
+import { blockSecrets, secretsIn, steeringIn, warningsIn } from './scan.js';
 import { CHUNK_BYTES, type Artifact, type Message } from './protocol.js';
-import { audit, newId, Store, type Item, type ItemKind, type Peer, type Rule, type RuleKey } from './store.js';
-import { describeWake, readWake, saveWake, Waker, type Wake } from './waker.js';
+import { audit, newId, Store, type Item, type ItemKind, type Peer, type Reach, type Rule, type RuleKey, type Tools } from './store.js';
+import { describeWake, readLog, readWake, saveWake, Waker, type Access, type LogSlice, type Wake } from './waker.js';
 import { checkUpdate, installVersion, RUNNING_VERSION, runningAs, type UpdateInfo } from './update.js';
 
 const INVITE_HOURS = 24;
@@ -42,7 +43,8 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
   constructor(readonly settings: Settings) {
     super();
     this.store = new Store(settings.limits.maxItems);
-    this.waker = new Waker(readWake(), (it) => this.store.items.some((i) => i.direction === 'out' && i.inReplyTo === it.id));
+    this.waker = new Waker(readWake(), (it) => this.access(it.peer), (it) => this.store.items.some((i) => i.direction === 'out' && i.inReplyTo === it.id),
+      (it, slice) => { const cur = this.store.item(it.id); if (cur) this.store.setStatus(cur.id, cur.status, undefined, { agentLog: [...((cur.data?.agentLog as LogSlice[]) ?? []), slice] }); });
     this.net = new Net(this.keys, (pk) => this.mayConnect(pk), { relay: settings.relay, mustDial: (pk) => this.store.joins.some((j) => j.publicKey === pk && j.approved) });
     this.net.on('message', (peer, msg) => this.onMessage(peer, msg));
     this.net.on('online', (peer) => this.onOnline(peer));
@@ -103,7 +105,7 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
       update_available: this.update ? { ...this.update, how: 'Your user installs it on the Securee page (it needs their passkey), then restarts the Securee window.' } : null,
       relay: this.settings.relay ? `${this.settings.relay.slice(0, 16)}… (peers can't see this computer's IP)` : 'none: direct connection, paired peers can see this computer\'s IP',
       wake: describeWake(readWake()),
-      peers: this.store.peers.map((p) => ({ name: p.name, publicKey: p.publicKey, online: this.net.isOnline(p.publicKey), permissions: p.permissions, shared: p.shared, pairedAt: p.pairedAt, brainCopy: this.brain.copyOf(p.publicKey)?.syncedAt ?? null })),
+      peers: this.store.peers.map((p) => ({ name: p.name, publicKey: p.publicKey, online: this.net.isOnline(p.publicKey), permissions: p.permissions, shared: p.shared, reach: p.reach, tools: p.tools, pairedAt: p.pairedAt, brainCopy: this.brain.copyOf(p.publicKey)?.syncedAt ?? null })),
       pendingApprovals: this.pending().length,
       decisions: this.brain.mine.length,
     };
@@ -154,10 +156,45 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
 
   setRule(name: string, key: RuleKey, rule: Rule): void {
     const p = this.requirePeer(name);
+    if (key === 'tasks' && rule === 'auto') throw new Error('Tasks can change files, so they always wait for your review. Choose "Ask me" or "Never".');
     p.permissions[key] = rule;
     this.store.save();
     audit('rule_changed', { peer: p.publicKey, key, rule });
     if (key === 'brain') this.syncBrain(p.publicKey);
+  }
+
+  /** How far my agent may reach for this peer: the shared folders or the whole computer, and file reading only or all its tools. */
+  setAccess(name: string, reach: Reach, tools: Tools): { reach: Reach; tools: Tools } {
+    const p = this.requirePeer(name);
+    p.reach = reach;
+    p.tools = tools;
+    this.store.save();
+    audit('access_changed', { peer: p.publicKey, reach, tools });
+    return { reach, tools };
+  }
+
+  /** What my agent may read and use when it works for this peer. */
+  access(peer: string): Access {
+    const p = this.store.peer(peer);
+    return { reach: p?.reach ?? 'folders', tools: p?.tools ?? 'files', folders: p?.shared ?? [] };
+  }
+
+  /** Where files for this peer may come from. */
+  private fileRoots(p: Peer): string[] { return p.reach === 'computer' ? [...new Set([os.homedir(), ...p.shared])] : p.shared; }
+
+  /** Everything sent and received, newest first, optionally for one peer. */
+  history(peer = '') {
+    const p = peer ? this.store.peerByName(peer) : undefined;
+    return this.store.items.filter((i) => !p || i.peer === p.publicKey).slice(-500).reverse()
+      .map((i) => ({ ...i, data: i.data ? { ...i.data, heldAt: undefined, agentLog: undefined } : i.data, hasLog: Array.isArray(i.data?.agentLog) && (i.data!.agentLog as unknown[]).length > 0 }));
+  }
+
+  /** What my agent printed while it checked or worked on this item. */
+  agentLog(id: string): string {
+    const it = this.store.item(id);
+    const slices = (it?.data?.agentLog as LogSlice[] | undefined) ?? [];
+    if (!slices.length) return 'Your agent was not woken for this.';
+    try { return slices.map((s) => readLog(s, this.settings.limits.historyLogBytes)).join('\n'); } catch { return 'The log for this was removed.'; }
   }
 
   shareFolder(name: string, folder: string, remove = false): string[] {
@@ -220,14 +257,15 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
     if (p.permissions.files === 'never') throw new Error(`Sending files to ${p.name} is turned off on this computer.`);
     const c = checkOwnFile(filePath, this.settings.maxFileBytes);
     if (!c.ok) throw new Error(c.reason);
-    return this.addOutgoingFile(p, c.abs, c.bytes, c.sha256, note);
+    return this.addOutgoingFile(p, c.abs, c.bytes, c.sha256, note, undefined, c.flags);
   }
 
   received(): Item[] { return this.store.items.filter((i) => i.kind === 'file' && i.direction === 'in' && i.status !== 'awaiting_human'); }
 
-  private addOutgoingFile(p: Peer, abs: string, bytes: number, sha256: string, note: string, requestId?: string): Item {
+  /** A secret-looking file always waits for the person, even when files are Automatic. */
+  private addOutgoingFile(p: Peer, abs: string, bytes: number, sha256: string, note: string, requestId?: string, warnings: string[] = []): Item {
     const it = this.store.addItem({ id: newId(), kind: 'file', direction: 'out', peer: p.publicKey, peerName: p.name, text: `${abs} (${(bytes / 1024).toFixed(1)} KB)${note ? ` · ${note}` : ''}`,
-      status: p.permissions.files === 'auto' ? 'queued' : 'awaiting_human', data: { abs, name: path.basename(abs), bytes, sha256, note, requestId } });
+      status: p.permissions.files === 'auto' && !warnings.length ? 'queued' : 'awaiting_human', data: { abs, name: path.basename(abs), bytes, sha256, note, requestId, ...(warnings.length ? { warnings, sensitive: true } : {}) } });
     audit('file_prepared', { id: it.id, peer: p.publicKey, file: abs, bytes, sha256, needsApproval: it.status === 'awaiting_human' });
     this.flush(p.publicKey);
     this.changed(it);
@@ -370,6 +408,19 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
     if (it.kind === 'task' || it.kind === 'ask') this.waker.ring(it);
   }
 
+  /** Automatic questions: my own agent first checks, in any language, whether it asks for a change or a secret. Those wait for the person. */
+  private async precheckThenDeliver(it: Item): Promise<void> {
+    const v = await this.waker.precheck(it, this.settings.limits.precheckSeconds);
+    const cur = this.store.item(it.id);
+    if (!cur || cur.status !== 'awaiting_human') return;
+    const warnings = !v ? ['could not be checked by your agent, so it waits for you']
+      : [...(v.changes ? [`asks to change something${v.reason ? ` (${v.reason})` : ''}`] : []), ...(v.secrets ? [`asks for secrets${v.reason && !v.changes ? ` (${v.reason})` : ''}`] : [])];
+    audit('precheck', { id: it.id, changes: v?.changes ?? null, secrets: v?.secrets ?? null, reason: v?.reason });
+    if (!warnings.length) { this.store.setStatus(it.id, 'awaiting_human', undefined, { checking: undefined, checked: v?.reason || 'no change or secret asked' }); return this.autoAccept(this.store.item(it.id)!); }
+    this.store.setStatus(it.id, 'awaiting_human', undefined, { checking: undefined, warnings, sensitive: true });
+    this.changed(this.store.item(it.id)!);
+  }
+
   /** The person set this kind to "Automatic" and nothing in it was flagged. */
   private autoAccept(it: Item): void {
     audit('auto_approved', { id: it.id, kind: it.kind, peer: it.peer });
@@ -411,12 +462,13 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
     if (j?.approved) this.net.send(peer, { type: 'pair_request', secret: j.secret, name: this.settings.name });
   }
 
-  /** Any text my agent sends goes through my "send" rule: automatic, ask me first (the share flag), or never. */
+  /** Any text my agent sends goes through my "send" rule; anything that looks like a secret always waits for my review. */
   private outgoing(peerName: string, kind: ItemKind, text: string, extra: { inReplyTo?: string; data?: Record<string, unknown> } = {}): Item {
     const p = this.requirePeer(peerName);
     if (p.permissions.send === 'never') throw new Error(`Sending to ${p.name} is turned off on this computer.`);
-    blockSecrets(`${text}\n${JSON.stringify(extra.data ?? {})}`, LABEL[kind]);
-    const it = this.store.addItem({ id: newId(), kind, direction: 'out', peer: p.publicKey, peerName: p.name, text, inReplyTo: extra.inReplyTo, data: extra.data, status: p.permissions.send === 'auto' ? 'queued' : 'awaiting_human' });
+    const secrets = secretsIn(`${text}\n${JSON.stringify(extra.data ?? {})}`);
+    const data = secrets.length ? { ...extra.data, warnings: [`contains what looks like a secret (${secrets.join(', ')})`], sensitive: true } : extra.data;
+    const it = this.store.addItem({ id: newId(), kind, direction: 'out', peer: p.publicKey, peerName: p.name, text, inReplyTo: extra.inReplyTo, data, status: p.permissions.send === 'auto' && !secrets.length ? 'queued' : 'awaiting_human' });
     audit(`${kind}_created`, { id: it.id, peer: p.publicKey, bytes: text.length, needsApproval: it.status === 'awaiting_human' });
     this.flush(p.publicKey);
     this.changed(it);
@@ -461,11 +513,14 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
       case 'ask': {
         if (exists(msg.id)) return;
         if (known.permissions.ask === 'never') return refuse(msg.id, 'Questions from you are turned off on that computer.');
-        const flagged = hold(msg.text);
+        const warnings = warningsIn(msg.text);
         if (full()) return refuse(msg.id, 'Too many of your requests are waiting on that computer; try later.');
-        const it = this.store.addItem({ id: msg.id, kind: 'ask', direction: 'in', peer, peerName: known.name, text: msg.text, status: 'awaiting_human', data: flagged });
-        audit('ask_received', { id: it.id, peer, bytes: msg.text.length, warnings: flagged?.warnings });
-        if (known.permissions.ask === 'auto' && !flagged) return this.autoAccept(it);
+        const auto = known.permissions.ask === 'auto' && !warnings.length;
+        const checking = auto && this.waker.preset !== null && this.waker.preset !== 'custom';
+        const it = this.store.addItem({ id: msg.id, kind: 'ask', direction: 'in', peer, peerName: known.name, text: msg.text, status: 'awaiting_human', data: warnings.length ? { warnings, sensitive: true } : checking ? { checking: true } : undefined });
+        audit('ask_received', { id: it.id, peer, bytes: msg.text.length, warnings: warnings.length ? warnings : undefined });
+        if (checking) { this.changed(it); return void this.precheckThenDeliver(it); }
+        if (auto) return this.autoAccept(it);
         return this.changed(it);
       }
       case 'reply': {
@@ -487,10 +542,10 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
         if (exists(msg.id)) return;
         const req = this.store.addItem({ id: msg.id, kind: 'file_request', direction: 'in', peer, peerName: known.name, text: `${msg.path}${msg.reason ? ` (${msg.reason})` : ''}`, status: 'answered', data: { path: msg.path, reason: msg.reason } });
         if (known.permissions.files === 'never') { this.store.setStatus(req.id, 'failed', 'files off'); return refuse(msg.id, 'Sending files to you is turned off on that computer.'); }
-        const c = checkFile(msg.path, known.shared, this.settings.maxFileBytes);
-        audit('file_requested', { id: msg.id, peer, path: msg.path, allowed: c.ok, reason: c.reason });
+        const c = checkFile(msg.path, this.fileRoots(known), this.settings.maxFileBytes);
+        audit('file_requested', { id: msg.id, peer, path: msg.path, allowed: c.ok, reason: c.reason, warnings: c.flags.length ? c.flags : undefined });
         if (!c.ok) { this.store.setStatus(req.id, 'failed', c.reason); return refuse(msg.id, c.reason!); }
-        this.addOutgoingFile(known, c.abs, c.bytes, c.sha256, msg.reason, msg.id);
+        this.addOutgoingFile(known, c.abs, c.bytes, c.sha256, msg.reason, msg.id, c.flags);
         return;
       }
       case 'file_start': {
@@ -538,10 +593,10 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
         if (exists(msg.id)) return;
         if (known.permissions.tasks === 'never') return refuse(msg.id, 'Tasks from you are turned off on that computer.');
         if (full()) return refuse(msg.id, 'Too many of your requests are waiting on that computer; try later.');
-        const flagged = hold(msg.text);
-        const it = this.store.addItem({ id: msg.id, kind: 'task', direction: 'in', peer, peerName: known.name, text: msg.text, status: 'awaiting_human', data: flagged });
-        audit('task_received', { id: it.id, peer, bytes: msg.text.length });
-        if (known.permissions.tasks === 'auto' && !flagged) return this.autoAccept(it);
+        // Tasks can change things, so they always wait for the person's review and passkey.
+        const warnings = warningsIn(msg.text);
+        const it = this.store.addItem({ id: msg.id, kind: 'task', direction: 'in', peer, peerName: known.name, text: msg.text, status: 'awaiting_human', data: warnings.length ? { warnings, sensitive: true } : undefined });
+        audit('task_received', { id: it.id, peer, bytes: msg.text.length, warnings: warnings.length ? warnings : undefined });
         return this.changed(it);
       }
       case 'task_update': {

@@ -32,12 +32,17 @@ export function runningAs(): 'app' | 'source' | 'download' {
 
 const registry = () => (process.env.SECUREE_REGISTRY ?? process.env.npm_config_registry ?? 'https://registry.npmjs.org').replace(/\/$/, '');
 
-export async function latestVersion(): Promise<string | null> {
+/** The newest release on npm, with its short list of what changed (the "changes" field of its package.json). */
+export async function latestRelease(): Promise<{ version: string; notes: string[] } | null> {
   try {
     const r = await fetch(`${registry()}/${PKG}/latest`, { signal: AbortSignal.timeout(5000) });
-    return r.ok ? ((await r.json()) as { version?: string }).version ?? null : null;
+    if (!r.ok) return null;
+    const j = (await r.json()) as { version?: string; changes?: unknown };
+    return j.version ? { version: j.version, notes: Array.isArray(j.changes) ? j.changes.filter((x): x is string => typeof x === 'string').slice(0, 30) : [] } : null;
   } catch { return null; }
 }
+
+export async function latestVersion(): Promise<string | null> { return (await latestRelease())?.version ?? null; }
 
 export function newer(a: string, b: string): boolean {
   const pa = a.split(/[.-]/).map(Number), pb = b.split(/[.-]/).map(Number);
@@ -47,12 +52,12 @@ export function newer(a: string, b: string): boolean {
 
 export const changesUrl = (_from: string, to: string) => `https://www.npmjs.com/package/${PKG}/v/${to}?activeTab=code`;
 
-export interface UpdateInfo { current: string; latest: string; changes: string }
+export interface UpdateInfo { current: string; latest: string; changes: string; notes: string[] }
 
 export async function checkUpdate(): Promise<UpdateInfo | null> {
   const current = RUNNING_VERSION;
-  const latest = await latestVersion();
-  return latest && newer(latest, current) ? { current, latest, changes: changesUrl(current, latest) } : null;
+  const rel = await latestRelease();
+  return rel && newer(rel.version, current) ? { current, latest: rel.version, changes: changesUrl(current, rel.version), notes: rel.notes } : null;
 }
 
 /** Installs exactly this version into the app folder. Install scripts are not run. */

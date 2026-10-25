@@ -23,10 +23,20 @@ const STEERING: Array<[string, RegExp]> = [
   ['asks to change permissions or settings', /\b(approve|disable|turn off|bypass|skip)\b.{0,30}\b(permission|approval|sandbox|safety|securee|confirmation)s?\b/i],
 ];
 
+// Requests that are fine to make but must always reach the person, even on Automatic: asking for secrets, or asking for a change.
+const SENSITIVE: Array<[string, RegExp]> = [
+  ['asks for secrets or credentials', /(\.env\b|\benv(ironment)?[ _-]?var\w*|\bcredential\w*|\bpassw(or)?d\w*|\bapi[_ -]?keys?\b|\bsecret\w*|\b(access|auth|bearer|refresh)[_ -]?tokens?\b|\bprivate[_ -]?keys?\b|\bssh[_ -]?keys?\b|\bid_(rsa|ed25519)\b|\.pem\b|\bkeychain\b|\bconnection[_ -]?string\b)/i],
+  ['asks to change or delete something', /\b(delete|remove|drop|truncate|wipe|erase|purge|update|change|modify|edit|rename|overwrite|replace|deploy|push|commit|merge|rotate|reset|revoke|install|uninstall|restart|shut ?down|kill|disable|enable|create|insert|write|fix|patch|migrate)\b.{0,60}\b(files?|folders?|repo|repository|branch|code|database|db|tables?|rows?|records?|logs?|credentials?|passwords?|config\w*|settings?|variables?|env|servers?|services?|alerts?|dashboards?|users?|accounts?|keys?|tokens?|data)\b/i],
+  ['asks to change or delete something (Hindi/Hinglish)', /\b(kar ?do|karo|kar ?dena|hata ?do|hatao|mita ?do|mitao|badal ?do|badlo|daal ?do|bhej ?do|chala ?do|band ?kar|delete kar|update kar|change kar|push kar|deploy kar)\b/i],
+];
+
 const hits = (text: string, rules: Array<[string, RegExp]>) => rules.filter(([, r]) => r.test(text)).map(([n]) => n);
 
 export const secretsIn = (text: string) => hits(text, SECRETS);
 export const steeringIn = (text: string) => hits(text, STEERING);
+export const sensitiveIn = (text: string) => hits(text, SENSITIVE);
+/** Everything that makes a request stop for the person: takeover attempts first, then secret or change requests. */
+export const warningsIn = (text: string) => [...steeringIn(text), ...sensitiveIn(text)];
 
 export function blockSecrets(text: string, what: string): void {
   const found = secretsIn(text);

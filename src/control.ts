@@ -63,6 +63,7 @@ export function startControl(link: Link, port: number, agentKey: string, carried
     approve: (b) => link.approve(str(b.id, 'id')),
     unpair: (b) => { link.unpair(str(b.peer, 'peer')); return { ok: true }; },
     rule: (b) => { link.setRule(str(b.peer, 'peer'), rk(b.key), rule(b.rule)); return { ok: true }; },
+    access: (b) => link.setAccess(str(b.peer, 'peer'), b.reach === 'computer' ? 'computer' : 'folders', b.tools === 'all' ? 'all' : 'files'),
     share: (b) => link.shareFolder(str(b.peer, 'peer'), str(b.folder, 'folder'), b.remove === true),
     'decision-shared': (b) => link.setDecisionShared(str(b.id, 'id'), b.shared === true),
     wake: (b) => ({ wake: link.setWake(wakeFrom(b)) }),
@@ -91,7 +92,9 @@ export function startControl(link: Link, port: number, agentKey: string, carried
   };
   const human: Record<string, Handler> = {
     'POST /human/check-update': async () => ({ update_available: await link.lookForUpdate() }),
-    'GET /human/state': () => (link.lookForUpdateSoon(), { ...link.status(), wakeLast: link.waker.last, passkeys: passkeys.count, pending: link.pending(), recent: link.store.items.slice(-40).reverse(), decisionsList: link.brain.mine }),
+    'GET /human/state': () => (link.lookForUpdateSoon(), { ...link.status(), wakeLast: link.waker.last, wakePreset: link.waker.preset, passkeys: passkeys.count, pending: link.pending(), decisionsList: link.brain.mine }),
+    'GET /human/history': (_b, u) => link.history(u.searchParams.get('peer') ?? ''),
+    'GET /human/agent-log': (_b, u) => ({ log: link.agentLog(u.searchParams.get('id') ?? '') }),
     'POST /human/deny': (b) => link.deny(str(b.id, 'id')),
     'GET /human/decisions': () => link.brain.mine,
     'GET /human/audit': () => verifyAudit(),
