@@ -8,15 +8,15 @@ Today, getting something from a teammate's computer into your agent usually mean
 
 On each computer, tell your AI agent:
 
-> Set up Secure for me: run `npx --yes @tijil/secure@latest guide` and follow what it prints.
+> Set up Secure for me: run `npx --yes secure-agents@latest guide` and follow what it prints.
 
 Or do it by hand (Node 22 or newer):
 
 ```
-npx @tijil/secure start --name my-laptop
+npx secure-agents start --name my-laptop
 ```
 
-This installs Secure in `~/.secure/app`, asks you to choose a passphrase, connects Secure to Claude Code and Codex if they are installed, and opens the approval page. Keep the window open: Secure works only while it runs. On the page, sign in and set up your passkey (Touch ID, Windows Hello or your phone). Restart your agent once so it loads the Secure tools. Next time, run `npx @tijil/secure start`.
+This installs Secure in `~/.secure/app`, asks you to choose a passphrase, connects Secure to Claude Code and Codex if they are installed, and opens the approval page. Keep the window open: Secure works only while it runs. On the page, sign in and set up your passkey (Touch ID, Windows Hello or your phone). Restart your agent once so it loads the Secure tools. Next time, run `npx secure-agents start`.
 
 To pair two computers:
 
@@ -37,7 +37,8 @@ The page runs only on your computer (`http://localhost:47800/ui`). Signing in ne
 | **Computers → Shared folders** | The folders that computer may get files from, and the only ones your agent reads for it when reach is "Shared folders". |
 | **History** | Every request asked of your computer and every answer it gave, per computer. Click a row for the full text, sources, warnings, and what your agent printed while it worked. |
 | **Brain** | Decisions your agent saved (what, why, sources). Shared ones can be searched by paired computers, even while yours is off. |
-| **Settings → Wake your agent** | Starts your agent by itself for a question or task you approved, so it answers without you opening it. The folder you set is where approved tasks may make changes. |
+| **Settings → Wake your agent** | Starts your agent by itself for a question or task you approved, so it answers without you opening it. The folder you set is where approved tasks may make changes. Also: whether tasks may run commands, whether they may use the internet, and how long one run may take (4 hours unless you change it). |
+| **Settings → Largest file** | The biggest file this computer sends or accepts. A file moves only up to the smaller of the two computers' limits, so each computer card shows the limit between you. When you raise yours, paired computers get a notice that theirs may need raising too. Nobody can change another computer's limit. |
 | **Settings → Updates** | Shows when a new version exists, what changed in it, and a link to the exact code. It installs only with your passkey, and Secure restarts in the same window. |
 | **Settings → Passkeys / Audit log** | Add another passkey, and check that the log of every decision hasn't been edited. |
 
@@ -58,17 +59,26 @@ You review it on the page, then approve with your passkey or deny it.
 - **On your computer:** a desktop notification (macOS Notification Centre, a Windows toast, or `notify-send` on Linux), and the page's tab title shows the count, for example "(2) Secure". The notification says who sent it and what kind it is, never its text. Requests that arrive within a few seconds share one notification. To turn notifications off, set `"notify": false` in `~/.secure/settings.json`.
 - **On the asking computer:** its agent is told "waiting for the person on <computer> to approve", and later "approved", so it can tell its person in the chat instead of waiting silently. History shows the same as "waiting for them" or "approved by them".
 
-## What the agent can do (18 MCP tools)
+## What the agent can do (19 MCP tools)
 
 | Area | Tools |
 |---|---|
 | Connect | `whoami`, `create_invite`, `join_with_invite` |
 | Questions | `ask_peer`, `get_reply`, `check_inbox`, `reply_to_peer` (answers carry sources) |
 | Files | `request_file`, `get_file`, `offer_file`, `list_received_files` |
-| Tasks | `request_task`, `get_task_result`, `update_task`, `complete_task` (signed receipt) |
+| Tasks | `request_task`, `get_task_result`, `reply_to_task`, `update_task`, `complete_task` (signed receipt) |
 | Brain | `record_decision`, `search_my_brain`, `ask_peer_brain` |
 
 The agent can't approve anything. Approvals need your passkey, which the agent can't touch.
+
+## Long tasks: a conversation, not one shot
+
+1. Your agent sends a task. It waits for the other person's review and passkey.
+2. Their agent works on it and can send progress notes.
+3. If it needs something from you, it asks (`complete_task` with `needs_input`). Your agent sees the question in `get_task_result` and answers with `reply_to_task`. The answer goes straight into the same agent session on the other computer, which carries on. It needs no new approval, because it is part of a task that was already approved; an answer that tries to take over the agent is held for the person there.
+4. It finishes with a signed receipt. Follow-up questions (`ask_peer` with `about_task`) are answered in the same session, so the agent remembers what it did. They follow the normal question rules and never change files.
+
+A run is stopped after the time limit in **Settings → Wake your agent** (4 hours by default).
 
 ## How it works
 
@@ -82,11 +92,12 @@ The agent can't approve anything. Approvals need your passkey, which the agent c
 
 **Pairing.** An invite holds the inviter's public key and a one-time secret. It is valid for 24 hours and is used once. Both people approve, and the safety number lets them confirm that no one sits in between.
 
-**Files.** Files are sent in 256 KB chunks with back-pressure and checked with SHA-256 when they arrive. A file that changed after approval is not sent. Received files are saved in `~/.secure/received/<peer>/` as not executable and marked as downloaded (macOS quarantine, Windows Zone.Identifier). A file nobody asked for waits until you accept it.
+**Files.** Files are sent in 256 KB chunks with back-pressure and checked with SHA-256 when they arrive. A file that changed after approval is not sent. Received files are saved in `~/.secure/received/<peer>/` as not executable and marked as downloaded (macOS quarantine, Windows Zone.Identifier). A file nobody asked for waits until you accept it. A transfer that loses its connection starts again from the beginning; there is no resume yet.
 
 **Waking your agent.** For an approved question, Secure starts your agent with the prompt on stdin:
 - **Codex:** a sandbox permission profile that can read only the shared folders. Its other MCP servers are switched off, unless you allow all tools.
 - **Claude Code:** `--restricted` mode, which confines its file tools to the shared folders, plus the Secure tools only.
+- **Internet for tasks** (off by default): Claude Code gets its web tools; Codex's task sandbox gets network access when reach is the whole computer. With "Tasks may run commands" on, a Claude Code task's commands can reach the network either way.
 - **Questions** never change files. **Tasks** may write only in the wake folder.
 - **Whole computer:** the agent reads anywhere and still can't write for a question.
 
@@ -107,7 +118,8 @@ All of these are in `~/.secure/settings.json`: `maxFileBytes` at the top level, 
 
 | Limit | Default |
 |---|---|
-| Largest file sent or accepted (both computers must allow the size) | 200 MB |
+| Largest file sent or accepted (Settings; both computers must allow the size) | 200 MB, up to 50 GB |
+| How long one agent run may take (Settings) | 4 hours |
 | Free disk space a received file must leave | 1 GB |
 | Messages accepted from one computer per minute | 60 |
 | Requests from one computer waiting for you at once | 20 |
@@ -125,11 +137,11 @@ Without a relay, each paired computer can see the other's IP address. With a rel
 
 ```
 # on a server you trust, with Node 22+
-npx @tijil/secure relay                     # prints the relay key; keep it running
-npx @tijil/secure relay allow <key>         # once per computer; the key comes from "npx @tijil/secure id" on that computer
+npx secure-agents relay                     # prints the relay key; keep it running
+npx secure-agents relay allow <key>         # once per computer; the key comes from "npx secure-agents id" on that computer
 
 # on each computer
-npx @tijil/secure use-relay <relay-key>     # then restart Secure
+npx secure-agents use-relay <relay-key>     # then restart Secure
 ```
 
 Invites carry the relay key. With a relay set, Secure never opens a direct connection, even if the relay is down.
@@ -143,7 +155,7 @@ Secure checks npm for a new version. It never installs one by itself. When there
 Secure was called Securee up to version 0.6. Older copies can't update themselves to the new name, so on each computer, once:
 
 1. Close the Securee window.
-2. Run `npx @tijil/secure start`.
+2. Run `npx secure-agents start`.
 
 Your data moves from `~/.securee` to `~/.secure`, with the same keys, pairings and passphrase, so paired computers stay paired. Claude Code and Codex are switched from the old `securee` tools to the new `secure` ones; restart your agent once.
 
@@ -153,6 +165,7 @@ Secure protects you within the choices you make. These are the places where your
 
 - **Whole computer + all tools + Automatic** gives a paired computer the most reach. Requests for secrets and changes still stop for you, but checks based on patterns and an agent's judgment can miss a cleverly worded request. Use it only with computers you trust.
 - **During a run, your agent's tools act directly.** Secure sees the request going in and the answer coming out. When "All its tools" is on, the agent's own tool calls (for example to a logging service) happen inside that run. That is why requests for changes are caught before the agent is woken.
+- **Answers to a task's question go straight into that task.** The task was approved, so its answers don't ask again. Only answers that look like an attempt to take over the agent are held.
 - **"Other agent" wake commands aren't sandboxed by Secure.** They get whatever access that agent has. "Shared folders" is enforced for the Codex and Claude Code presets. Claude Code needs a version with `--restricted`; the page tells you if yours is too old.
 - **The secret scan catches common shapes:** private keys, cloud and API keys, tokens, passwords, database URLs. It can't catch every secret, and it doesn't catch personal data such as customer names in logs.
 - **A compromised computer is out of scope.** A malicious program running as your user, with your passphrase, can do what you can. Keep your OS updated and don't run untrusted programs.

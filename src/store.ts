@@ -39,12 +39,14 @@ export interface Peer {
   shared: string[];
   reach: Reach;
   tools: Tools;
+  /** The largest file that computer accepts, as it last told us. */
+  theirMaxFileBytes?: number;
 }
 
 export interface Invite { secret: string; createdAt: string; expiresAt: string }
 export interface Join { publicKey: string; secret: string; createdAt: string; /** My person approved joining; only then is the pairing request sent. */ approved?: boolean }
 
-export type ItemKind = 'pair' | 'ask' | 'reply' | 'file_request' | 'file' | 'task' | 'task_update' | 'brain_query' | 'brain_result';
+export type ItemKind = 'pair' | 'ask' | 'reply' | 'file_request' | 'file' | 'task' | 'task_update' | 'task_reply' | 'brain_query' | 'brain_result' | 'notice';
 export type ItemStatus =
   | 'awaiting_human'  // a human on this computer must approve or deny
   | 'queued'          // approved, waiting for the peer to be online

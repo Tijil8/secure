@@ -67,6 +67,7 @@ export function startControl(link: Link, port: number, agentKey: string, carried
     share: (b) => link.shareFolder(str(b.peer, 'peer'), str(b.folder, 'folder'), b.remove === true),
     'decision-shared': (b) => link.setDecisionShared(str(b.id, 'id'), b.shared === true),
     wake: (b) => ({ wake: link.setWake(wakeFrom(b)) }),
+    'file-limit': (b) => link.setFileLimit(Number(b.mb)),
     'add-passkey': (_b, session) => passkeys.registerOptions(session, true),
     update: (b) => link.installUpdate(str(b.version, 'version')),
   };
@@ -74,7 +75,8 @@ export function startControl(link: Link, port: number, agentKey: string, carried
     'GET /agent/status': () => link.status(),
     'POST /agent/invite': () => link.createInvite(),
     'POST /agent/join': (b) => link.join(str(b.code, 'code')),
-    'POST /agent/ask': (b) => link.ask(str(b.peer, 'peer'), str(b.text, 'text')),
+    'POST /agent/ask': (b) => link.ask(str(b.peer, 'peer'), str(b.text, 'text'), typeof b.thread === 'string' && b.thread ? b.thread : undefined),
+    'POST /agent/task-reply': (b) => link.replyToTask(str(b.id, 'id'), str(b.text, 'text')),
     'GET /agent/inbox': () => link.inbox(),
     'POST /agent/reply': (b) => link.reply(str(b.id, 'id'), str(b.text, 'text'), strs(b.sources)),
     'GET /agent/wait': (_b, u) => link.waitFor(u.searchParams.get('id') ?? '', Math.min(Number(u.searchParams.get('timeout') ?? 0) * 1000, 300_000)),
@@ -83,7 +85,7 @@ export function startControl(link: Link, port: number, agentKey: string, carried
     'GET /agent/received': () => link.received(),
     'POST /agent/task': (b) => link.requestTask(str(b.peer, 'peer'), str(b.text, 'text')),
     'POST /agent/task-update': (b) => link.updateTask(str(b.id, 'id'), str(b.note, 'note')),
-    'POST /agent/task-complete': (b) => link.completeTask(str(b.id, 'id'), str(b.note, 'note'), strs(b.artifacts), b.failed === true),
+    'POST /agent/task-complete': (b) => link.completeTask(str(b.id, 'id'), str(b.note, 'note'), strs(b.artifacts), b.failed === true, b.needsInput === true),
     'POST /agent/decision': (b) => link.recordDecision({ title: str(b.title, 'title'), decision: str(b.decision, 'decision'), why: str(b.why, 'why'),
       alternatives: typeof b.alternatives === 'string' ? b.alternatives : undefined, sources: strs(b.sources), tags: strs(b.tags), shared: b.shared !== false }),
     'GET /agent/brain': (_b, u) => link.searchMine(u.searchParams.get('q') ?? ''),
@@ -92,10 +94,11 @@ export function startControl(link: Link, port: number, agentKey: string, carried
   };
   const human: Record<string, Handler> = {
     'POST /human/check-update': async () => ({ update_available: await link.lookForUpdate() }),
-    'GET /human/state': () => (link.lookForUpdateSoon(), { ...link.status(), wakeLast: link.waker.last, wakePreset: link.waker.preset, passkeys: passkeys.count, pending: link.pending(), decisionsList: link.brain.mine }),
+    'GET /human/state': () => (link.lookForUpdateSoon(), { ...link.status(), wakeLast: link.waker.last, wakePreset: link.waker.preset, passkeys: passkeys.count, pending: link.pending(), notices: link.notices(), maxFileBytes: link.settings.maxFileBytes, fileLimitMaxMB: link.settings.limits.fileLimitMaxMB, wakeMinutes: link.waker.minutes(), wakeInternet: link.wakeInternet(), wakeCommands: link.wakeCommands(), decisionsList: link.brain.mine }),
     'GET /human/history': (_b, u) => link.history(u.searchParams.get('peer') ?? ''),
     'GET /human/agent-log': (_b, u) => ({ log: link.agentLog(u.searchParams.get('id') ?? '') }),
     'POST /human/deny': (b) => link.deny(str(b.id, 'id')),
+    'POST /human/dismiss': (b) => link.dismiss(str(b.id, 'id')),
     'GET /human/decisions': () => link.brain.mine,
     'GET /human/audit': () => verifyAudit(),
     'POST /human/passkey/options': (_b, _u, session) => passkeys.registerOptions(session),
@@ -184,11 +187,13 @@ function wakeFrom(b: Record<string, unknown>): Wake | null {
   if (b.preset === 'off') return null;
   const cwd = str(b.cwd, 'cwd');
   if (!fs.statSync(cwd).isDirectory()) throw new Error('cwd must be a folder.');
-  if (b.preset === 'claude' || b.preset === 'codex') return presetWake(b.preset, cwd, b.allowCommands === true);
+  const minutes = b.timeoutMinutes === undefined || b.timeoutMinutes === '' ? undefined : Number(b.timeoutMinutes);
+  if (minutes !== undefined && !(Number.isInteger(minutes) && minutes >= 1 && minutes <= 10080)) throw new Error('The time limit must be a whole number of minutes, from 1 to 10080 (a week).');
+  if (b.preset === 'claude' || b.preset === 'codex') return presetWake(b.preset, cwd, b.allowCommands === true, minutes, b.internet === true);
   if (b.preset !== 'custom') throw new Error('preset must be claude, codex, custom or off.');
   const line = str(b.line, 'command');
   const [command, ...args] = splitLine(line);
-  return { preset: 'custom', line, question: { command, args }, task: { command, args }, cwd, timeoutMinutes: 30 };
+  return { preset: 'custom', line, question: { command, args }, task: { command, args }, cwd, timeoutMinutes: minutes ?? 0, timeoutSet: minutes !== undefined };
 }
 
 /** Splits a typed command line into words; "double quotes" keep spaces together. */

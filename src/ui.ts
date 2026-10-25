@@ -105,7 +105,10 @@ dialog::backdrop{background:rgba(0,0,0,.45);backdrop-filter:blur(3px)}
 <input id="wake-cwd" class="field" placeholder="Folder where tasks may make changes, e.g. /Users/me/project" aria-label="Folder where tasks may make changes"></div>
 <input id="wake-line" class="field" hidden placeholder="Command that runs your agent once, reading the prompt from stdin, e.g. gemini -p" aria-label="Agent command">
 <p id="wake-last" class="small muted" hidden></p>
-<div class="row"><label class="row small muted"><input type="checkbox" id="wake-cmds"> Tasks may run commands</label><span class="grow"></span><button class="primary" id="wake-save">Save</button></div></div>
+<div class="row"><label class="row small muted"><input type="checkbox" id="wake-cmds"> Tasks may run commands</label><label class="row small muted"><input type="checkbox" id="wake-net"> Tasks may use the internet</label>
+<label class="row small muted" style="flex-wrap:nowrap">Stop a run after <input id="wake-min" class="field" type="number" min="1" max="10080" style="width:90px;flex:none;min-width:0" aria-label="Time limit in minutes"> minutes</label><span class="grow"></span><button class="primary" id="wake-save">Save</button></div></div>
+<div class="card"><div><h3>Largest file</h3><p class="muted small">The biggest file this computer sends or accepts. A file moves only up to the smaller limit of the two computers, so the other person may need to raise theirs too: they are told when you raise yours.</p></div>
+<div class="row"><input id="fl-mb" class="field" type="number" min="1" style="width:140px;flex:none;min-width:0" aria-label="Largest file in MB"><span class="muted small">MB</span><span class="muted small" id="fl-now"></span><span class="grow"></span><button class="primary" id="fl-save">Save</button></div></div>
 <div class="card"><div class="row"><div class="grow"><h3>Updates</h3><p class="muted small" id="version"></p></div><button id="update-check">Check for updates</button></div></div>
 <div class="card"><div class="row"><div class="grow"><h3>Passkeys</h3><p class="muted small" id="pk-count"></p></div><button id="pk-add">Add another passkey</button></div></div>
 <div class="card"><div class="row"><div class="grow"><h3>Audit log</h3><p class="muted small" id="audit">Every decision and every byte in or out is logged, chained so an edit shows.</p></div><button id="audit-check">Check it</button></div></div>
@@ -194,9 +197,10 @@ $('update-check').onclick = () => { const v = $('version'); v.textContent = 'Che
 
 // Wake
 $('wake-preset').onchange = (e) => { $('wake-line').hidden = e.target.value !== 'custom'; };
-$('wake-save').onclick = () => { const preset = $('wake-preset').value; act('wake', { preset, cwd: $('wake-cwd').value || '/', line: $('wake-line').value, allowCommands: $('wake-cmds').checked }).then(r => { if (!r.error) toast(preset === 'off' ? 'Your agent will not be woken.' : 'Saved. Your agent wakes for what you approve.'); load(); }); };
+$('fl-save').onclick = () => act('file-limit', { mb: Number($('fl-mb').value) }).then(r => { if (!r.error) toast('Saved. Paired computers are told your new limit.'); $('fl-mb').value = ''; load(); });
+$('wake-save').onclick = () => { const preset = $('wake-preset').value; act('wake', { preset, cwd: $('wake-cwd').value || '/', line: $('wake-line').value, allowCommands: $('wake-cmds').checked, internet: $('wake-net').checked, timeoutMinutes: $('wake-min').value }).then(r => { if (!r.error) toast(preset === 'off' ? 'Your agent will not be woken.' : 'Saved. Your agent wakes for what you approve.'); load(); }); };
 
-const LABEL = { pair: 'pairing', ask: 'question', reply: 'answer', file_request: 'file request', file: 'file', task: 'task', task_update: 'task result', brain_query: 'brain search', brain_result: 'brain results' };
+const LABEL = { pair: 'pairing', ask: 'question', reply: 'answer', file_request: 'file request', file: 'file', task: 'task', task_update: 'task result', brain_query: 'brain search', brain_result: 'brain results', task_reply: 'answer to task question', notice: 'notice' };
 const kb = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1024).toFixed(1) + ' KB';
 function bodyOf(i) {
   const d = i.data || {};
@@ -257,6 +261,7 @@ function peerCard(p) {
     el('div', { className: 'row' }, el('span', { className: 'dot' + (p.online ? ' on' : '') }), el('h3', { textContent: p.name }), el('span', { className: 'muted small', textContent: p.online ? 'Online' : 'Offline' }),
       el('span', { className: 'muted small', textContent: p.brainCopy ? '· their decisions copied ' + new Date(p.brainCopy).toLocaleString() : '' }), el('span', { className: 'grow' }),
       el('button', { className: 'ghost danger', textContent: 'Unpair', onclick: () => act('unpair', { peer: p.publicKey }).then(load) })),
+    el('p', { className: 'muted small', textContent: 'Files up to ' + Math.round(p.fileLimit.between / 1048576) + ' MB can move between you' + (p.fileLimit.theirs === null ? '.' : ': the smaller of your limit (' + Math.round(p.fileLimit.mine / 1048576) + ' MB) and theirs (' + Math.round(p.fileLimit.theirs / 1048576) + ' MB). Change yours in Settings.') }),
     el('div', {}, el('p', { className: 'sub', textContent: 'Rules' }), el('div', { className: 'rules' }, ...RULES.map(([k, t, help]) => el('div', { className: 'rule' },
       el('div', { className: 'what' }, el('span', { textContent: t }), el('span', { className: 'muted small', textContent: help })),
       seg(k === 'tasks' ? [['ask', 'Ask me'], ['never', 'Never']] : [['auto', 'Automatic'], ['ask', 'Ask me'], ['never', 'Never']], p.permissions[k], setRule(k)))))),
@@ -318,13 +323,16 @@ async function load(force) {
   if (s.wakeLast) { wl.textContent = 'Last run ' + new Date(s.wakeLast.at).toLocaleTimeString() + ': ' + s.wakeLast.message; wl.style.color = s.wakeLast.ok ? '' : 'var(--bad)'; }
   $('wake').textContent = s.wake ? 'Wakes ' + s.wake + '.' : 'Off. Approved requests wait until you tell your agent "check Secure".';
   if (document.activeElement !== $('wake-preset') && document.activeElement !== $('wake-cwd') && !$('wake-cwd').value && s.wakePreset) $('wake-preset').value = s.wakePreset;
+  if (!lastState.formsFilled) { lastState.formsFilled = true; $('wake-min').value = s.wakeMinutes; $('wake-net').checked = s.wakeInternet; $('wake-cmds').checked = s.wakeCommands; }
+  $('fl-mb').max = s.fileLimitMaxMB; $('fl-now').textContent = 'Now ' + Math.round(s.maxFileBytes / 1048576) + ' MB';
   // Redraw only what changed, so a half-read card or a typed path isn't reset every refresh.
   // Questions your agent is still checking stay out of the Inbox; they show up only if they need you.
   const waiting = s.pending.filter(i => !(i.data || {}).checking), checking = s.pending.length - waiting.length;
-  const sig = JSON.stringify([checking, waiting.map(i => [i.id, i.status, ((i.data || {}).warnings || []).length])]);
+  const sig = JSON.stringify([checking, s.notices.map(n => n.id), waiting.map(i => [i.id, i.status, ((i.data || {}).warnings || []).length])]);
   $('pending-count').textContent = waiting.length || '';
   document.title = (waiting.length ? '(' + waiting.length + ') ' : '') + 'Secure';
-  if (sig !== pendingSig) { pendingSig = sig; $('pending').replaceChildren(...(checking ? [el('p', { className: 'muted', textContent: 'Your agent is checking ' + (checking === 1 ? '1 question' : checking + ' questions') + ' for change or secret requests…' })] : []), ...(waiting.length ? waiting.map(pendingCard) : [el('p', { className: 'empty', textContent: 'Nothing waiting. New requests appear here.' })])); }
+  const notes = s.notices.map(n => el('div', { className: 'card' }, el('div', { className: 'row' }, el('p', { className: 'grow', textContent: n.text }), el('button', { className: 'ghost', textContent: 'Dismiss', onclick: () => api('/human/dismiss', { id: n.id }).then(() => load()) }))));
+  if (sig !== pendingSig) { pendingSig = sig; $('pending').replaceChildren(...notes, ...(checking ? [el('p', { className: 'muted', textContent: 'Your agent is checking ' + (checking === 1 ? '1 question' : checking + ' questions') + ' for change or secret requests…' })] : []), ...(waiting.length ? waiting.map(pendingCard) : [el('p', { className: 'empty', textContent: 'Nothing waiting. New requests appear here.' })])); }
   const busy = document.activeElement && document.activeElement.tagName === 'INPUT' && document.activeElement.value;
   const psig = JSON.stringify(s.peers);
   if ((psig !== peersSig || force) && !busy) { peersSig = psig; $('peers').replaceChildren(...(s.peers.length ? s.peers.map(peerCard) : [el('p', { className: 'empty', textContent: 'No paired computers yet. Ask your agent to "create a Secure invite".' })])); }

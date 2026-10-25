@@ -58,9 +58,13 @@ export interface Limits {
   historyLogBytes: number;
   /** Requests arriving within this many seconds share one desktop notification. */
   notifyGroupSeconds: number;
+  /** The largest file limit the page lets you set. */
+  fileLimitMaxMB: number;
+  /** Default time an approved question or task may run before it is stopped; set per computer on the page. */
+  wakeMinutes: number;
 }
 
-export const DEFAULT_LIMITS: Limits = { messagesPerMinute: 60, maxPendingPerPeer: 20, maxItems: 2000, maxLoginFailures: 5, lockoutSeconds: 60, sessionHours: 12, pendingHours: 24, updateCheckHours: 6, updateCheckOnOpenMinutes: 60, minFreeDiskMB: 1024, precheckSeconds: 120, historyLogBytes: 16384, notifyGroupSeconds: 3 };
+export const DEFAULT_LIMITS: Limits = { messagesPerMinute: 60, maxPendingPerPeer: 20, maxItems: 2000, maxLoginFailures: 5, lockoutSeconds: 60, sessionHours: 12, pendingHours: 24, updateCheckHours: 6, updateCheckOnOpenMinutes: 60, minFreeDiskMB: 1024, precheckSeconds: 120, historyLogBytes: 16384, notifyGroupSeconds: 3, fileLimitMaxMB: 51200, wakeMinutes: 240 };
 
 export const DEFAULT_PORT = 47800;
 export const DEFAULT_MAX_FILE_BYTES = 200 * 1024 * 1024;

@@ -28,7 +28,7 @@ export const Message = z.discriminatedUnion('type', [
   z.object({ type: z.literal('pair_request'), secret: z.string().regex(/^[0-9a-f]{32}$/), name: z.string().min(1).max(64) }),
   z.object({ type: z.literal('pair_accepted'), name: z.string().min(1).max(64) }),
   z.object({ type: z.literal('pair_denied') }),
-  z.object({ type: z.literal('ask'), id, text }),
+  z.object({ type: z.literal('ask'), id, text, thread: id.optional() }),
   z.object({ type: z.literal('reply'), id, inReplyTo: id, text, sources: sources.optional() }),
   z.object({ type: z.literal('refused'), inReplyTo: id, reason: z.string().max(500) }),
   // where a request stands on the other computer: waiting for its person, or approved by them
@@ -40,8 +40,12 @@ export const Message = z.discriminatedUnion('type', [
   z.object({ type: z.literal('file_end'), id }),
   // tasks: always approved by the human who runs them; finished with a signed receipt
   z.object({ type: z.literal('task'), id, text }),
-  z.object({ type: z.literal('task_update'), id, inReplyTo: id, state: z.enum(['accepted', 'running', 'done', 'failed']), note: z.string().max(20_000),
+  // "waiting": the task's agent asked a question; the asker answers with task_reply and the same session carries on
+  z.object({ type: z.literal('task_update'), id, inReplyTo: id, state: z.enum(['accepted', 'running', 'waiting', 'done', 'failed']), note: z.string().max(20_000),
     receipt: z.object({ artifacts: z.array(Artifact).max(100), at: z.string(), signature: z.string().regex(/^[0-9a-f]{128}$/) }).optional() }),
+  z.object({ type: z.literal('task_reply'), id, inReplyTo: id, text }),
+  // each side's largest file; a transfer works up to the smaller of the two
+  z.object({ type: z.literal('limits'), maxFileBytes: z.number().int().positive() }),
   // brain: search the owner's shared decisions; answered by the daemon from stored decisions, no model needed
   z.object({ type: z.literal('brain_query'), id, query: z.string().max(2000) }),
   z.object({ type: z.literal('brain_result'), id, inReplyTo: id, results: z.array(Decision).max(20) }),

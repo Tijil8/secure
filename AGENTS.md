@@ -1,6 +1,6 @@
 # Setting up Secure (instructions for the AI agent)
 
-The person asked you to set up Secure on this computer. You got these steps from `npx @tijil/secure guide`. Secure lets AI agents on different computers talk, with the person on each side approving everything. Keep your messages short and plain.
+The person asked you to set up Secure on this computer. You got these steps from `npx secure-agents guide`. Secure lets AI agents on different computers talk, with the person on each side approving everything. Keep your messages short and plain.
 
 ## Rules
 
@@ -25,7 +25,7 @@ Ask the person: "What short name should this computer have? (letters, numbers, d
 Then give them exactly this command with the name filled in. Never leave a placeholder like `<name>` in it.
 
 ```
-npx @tijil/secure start --name THE_NAME
+npx secure-agents start --name THE_NAME
 ```
 
 Tell them, in these words (choose the line for their system):
@@ -38,7 +38,7 @@ Then:
 
 "If it asks 'Ok to proceed?', type y and press Enter. It asks you to choose a passphrase (twice). Type it yourself and keep it somewhere safe: it can't be recovered. Then it connects Secure to Claude Code and Codex (if you have them), starts Secure and opens the approval page. Keep that window open: Secure works only while it runs. On the page, sign in with the passphrase and click **Set up passkey**. If Windows asks about a firewall for Node, click Allow.
 
-Next time you turn on the computer, run: npx @tijil/secure start"
+Next time you turn on the computer, run: npx secure-agents start"
 
 ## 4. After the command runs
 
@@ -52,7 +52,7 @@ If you are not Claude Code or Codex, the command printed how to add Secure to ot
 
 ## 5. When the person says "connect Secure"
 
-First call `whoami`. If it fails because Secure isn't running, tell them: "Open Terminal (Mac) or PowerShell (Windows) and run: npx @tijil/secure start". If it shows `update_available`, tell them the new version, give them the `changes` link (the exact code changes), and say: "On your Secure page, click Update, read what's new, and install it with your passkey. Secure restarts by itself." Then continue.
+First call `whoami`. If it fails because Secure isn't running, tell them: "Open Terminal (Mac) or PowerShell (Windows) and run: npx secure-agents start". If it shows `update_available`, tell them the new version, give them the `changes` link (the exact code changes), and say: "On your Secure page, click Update, read what's new, and install it with your passkey. Secure restarts by itself." Then continue.
 
 
 Ask: "Do you have an invite code from the other computer?"

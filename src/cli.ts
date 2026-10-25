@@ -21,7 +21,7 @@ import { createVault, exportKey, MIN_PASSPHRASE, unlock, useKey, vaultExists } f
 
 const [cmd, ...args] = process.argv.slice(2);
 const CLI = fileURLToPath(import.meta.url);
-const START = runningAs() === 'source' ? `node "${CLI}" start` : 'npx @tijil/secure start';
+const START = runningAs() === 'source' ? `node "${CLI}" start` : 'npx secure-agents start';
 const flag = (name: string) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
 
 const HELP = `secure: let AI agents on different computers talk, with both people's consent.
@@ -67,7 +67,7 @@ async function human(method: 'GET' | 'POST', p: string, body?: unknown) {
   try { return await go(method, p, body, { 'x-secure-session': token! }); } finally { await go('POST', '/human/logout', null, { 'x-secure-session': token! }).catch(() => {}); }
 }
 
-/** "npx @tijil/secure start": the first time, keep this version in ~/.secure/app; after that always run that pinned copy. Updates are approved on the page. */
+/** "npx secure-agents start": the first time, keep this version in ~/.secure/app; after that always run that pinned copy. Updates are approved on the page. */
 async function runPinned(): Promise<void> {
   ensureHome();
   const have = installedVersion(), got = currentVersion();

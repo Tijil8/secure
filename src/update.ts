@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { file } from './config.js';
 
-const PKG = '@tijil/secure';
+const PKG = 'secure-agents';
 const isWin = process.platform === 'win32';
 
 export const APP_DIR = file('app');

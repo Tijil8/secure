@@ -6,12 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { Brain, search } from './brain.js';
-import { file, type Settings } from './config.js';
+import { file, readJson, writeJson, type Settings } from './config.js';
 import { checkFile, checkOwnFile, hashFile } from './guard.js';
 import { loadOrCreateIdentity, safetyNumber, sign, verify, type KeyPair } from './identity.js';
 import { decodeInvite, encodeInvite, newSecret, sameSecret } from './invite.js';
 import { Net } from './net.js';
-import { Notifier } from './notify.js';
+import { clean, desktopNotify, Notifier } from './notify.js';
+import { mb } from './guard.js';
 import { blockSecrets, secretsIn, steeringIn, warningsIn } from './scan.js';
 import { CHUNK_BYTES, type Artifact, type Message } from './protocol.js';
 import { audit, newId, Store, type Item, type ItemKind, type Peer, type Reach, type Rule, type RuleKey, type Tools } from './store.js';
@@ -19,7 +20,7 @@ import { describeWake, readLog, readWake, saveWake, Waker, type Access, type Log
 import { checkUpdate, installVersion, RUNNING_VERSION, runningAs, type UpdateInfo } from './update.js';
 
 const INVITE_HOURS = 24;
-const LABEL: Record<ItemKind, string> = { pair: 'pairing', ask: 'question', reply: 'answer', file_request: 'file request', file: 'file', task: 'task', task_update: 'task result', brain_query: 'brain search', brain_result: 'brain results' };
+const LABEL: Record<ItemKind, string> = { pair: 'pairing', ask: 'question', reply: 'answer', file_request: 'file request', file: 'file', task: 'task', task_update: 'task result', brain_query: 'brain search', brain_result: 'brain results', task_reply: 'answer to task question', notice: 'notice' };
 const receiptPayload = (task: string, state: string, note: string, artifacts: Artifact[], at: string) => JSON.stringify({ task, state, note, artifacts, at });
 
 const isMac = process.platform === 'darwin', isWin = process.platform === 'win32';
@@ -46,8 +47,13 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
   constructor(readonly settings: Settings) {
     super();
     this.store = new Store(settings.limits.maxItems);
-    this.waker = new Waker(readWake(), (it) => this.access(it.peer), (it) => this.store.items.some((i) => i.direction === 'out' && i.inReplyTo === it.id),
-      (it, slice) => { const cur = this.store.item(it.id); if (cur) this.store.setStatus(cur.id, cur.status, undefined, { agentLog: [...((cur.data?.agentLog as LogSlice[]) ?? []), slice] }); });
+    this.waker = new Waker(readWake(), (it) => this.access(it.peer), (it) => this.reported(it),
+      (it, slice, session) => {
+        const cur = this.store.item(it.id);
+        if (cur) this.store.setStatus(cur.id, cur.status, undefined, { agentLog: [...((cur.data?.agentLog as LogSlice[]) ?? []), slice] });
+        const t = this.store.item(it.kind === 'task' ? it.id : String(it.data?.thread ?? ''));
+        if (session && t?.kind === 'task') this.store.setStatus(t.id, t.status, undefined, { session });
+      }, () => this.settings.limits.wakeMinutes);
     this.net = new Net(this.keys, (pk) => this.mayConnect(pk), { relay: settings.relay, mustDial: (pk) => this.store.joins.some((j) => j.publicKey === pk && j.approved) });
     this.net.on('message', (peer, msg) => this.onMessage(peer, msg));
     this.net.on('online', (peer) => this.onOnline(peer));
@@ -109,7 +115,7 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
       update_available: this.update ? { ...this.update, how: 'Your user installs it on the Secure page (it needs their passkey), then restarts the Secure window.' } : null,
       relay: this.settings.relay ? `${this.settings.relay.slice(0, 16)}… (peers can't see this computer's IP)` : 'none: direct connection, paired peers can see this computer\'s IP',
       wake: describeWake(readWake()),
-      peers: this.store.peers.map((p) => ({ name: p.name, publicKey: p.publicKey, online: this.net.isOnline(p.publicKey), permissions: p.permissions, shared: p.shared, reach: p.reach, tools: p.tools, pairedAt: p.pairedAt, brainCopy: this.brain.copyOf(p.publicKey)?.syncedAt ?? null })),
+      peers: this.store.peers.map((p) => ({ name: p.name, publicKey: p.publicKey, online: this.net.isOnline(p.publicKey), permissions: p.permissions, shared: p.shared, reach: p.reach, tools: p.tools, fileLimit: this.fileLimitWith(p), pairedAt: p.pairedAt, brainCopy: this.brain.copyOf(p.publicKey)?.syncedAt ?? null })),
       pendingApprovals: this.pending().length,
       decisions: this.brain.mine.length,
     };
@@ -213,7 +219,57 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
 
   // ── questions and replies ────────────────────────────────────────────────
 
-  ask(peerName: string, text: string): Item { return this.outgoing(peerName, 'ask', text); }
+  /** A question; with thread, a follow-up about a task that computer did for me, answered in the same agent session. */
+  ask(peerName: string, text: string, thread?: string): Item {
+    if (thread) { const t = this.store.item(thread); if (!t || t.kind !== 'task' || t.direction !== 'out') throw new Error('about_task must be the id of a task you sent.'); }
+    return this.outgoing(peerName, 'ask', text, thread ? { data: { thread } } : {});
+  }
+
+  /** Answers the question a task's agent asked while working; its session carries on with the answer. */
+  replyToTask(id: string, text: string): Item {
+    const t = this.store.item(id);
+    if (!t || t.kind !== 'task' || t.direction !== 'out') throw new Error('There is no task you sent with that id.');
+    if (t.data?.state !== 'waiting') throw new Error('That task is not waiting for an answer.');
+    const r = this.outgoing(t.peer, 'task_reply', text, { inReplyTo: t.id });
+    this.store.setStatus(t.id, t.status, undefined, { state: 'running' });
+    return r;
+  }
+
+  /** Whether my agent answered or reported on this, after it was woken for it. */
+  private reported(it: Item): boolean {
+    if (it.kind !== 'task_reply') return this.store.items.some((i) => i.direction === 'out' && i.inReplyTo === it.id);
+    return this.store.items.some((i) => i.direction === 'out' && i.kind === 'task_update' && i.inReplyTo === it.inReplyTo && i.createdAt >= it.createdAt);
+  }
+
+  // ── file size limit ──────────────────────────────────────────────────────
+
+  /** The largest file this computer sends or accepts; paired computers are told, since a transfer works only up to the smaller limit. */
+  setFileLimit(mbs: number): { maxFileBytes: number } {
+    if (!Number.isInteger(mbs) || mbs < 1 || mbs > this.settings.limits.fileLimitMaxMB) throw new Error(`Choose a whole number of MB from 1 to ${this.settings.limits.fileLimitMaxMB}.`);
+    const bytes = mbs * 1048576;
+    writeJson('settings.json', { ...readJson<Record<string, unknown>>('settings.json', {}), maxFileBytes: bytes });
+    this.settings.maxFileBytes = bytes;
+    audit('file_limit_changed', { maxFileBytes: bytes });
+    for (const p of this.store.peers) if (this.net.isOnline(p.publicKey)) this.net.send(p.publicKey, { type: 'limits', maxFileBytes: bytes });
+    return { maxFileBytes: bytes };
+  }
+
+  /** What can move between me and this computer: the smaller of the two limits. */
+  fileLimitWith(p: Peer) {
+    const theirs = p.theirMaxFileBytes ?? null, mine = this.settings.maxFileBytes;
+    return { mine, theirs, between: theirs === null ? mine : Math.min(mine, theirs), setBy: theirs !== null && theirs < mine ? p.name : 'this computer' };
+  }
+
+  notices(): Item[] { return this.store.items.filter((i) => i.kind === 'notice' && !i.data?.dismissed).slice(-20); }
+
+  dismiss(id: string): Item {
+    const it = this.store.item(id);
+    if (!it || it.kind !== 'notice') throw new Error('No notice with that id.');
+    return this.store.setStatus(id, it.status, undefined, { dismissed: true })!;
+  }
+
+  wakeInternet(): boolean { return this.waker.current?.internet === true; }
+  wakeCommands(): boolean { return !!this.waker.current && (this.waker.current.allowCommands ?? false); }
 
   reply(id: string, text: string, sources: string[] = []): Item {
     const q = this.requireInbox(id, 'ask');
@@ -224,7 +280,7 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
 
   /** Questions, approved tasks and received files my agent can act on now; questions carry related decisions from my brain. */
   inbox() {
-    const open = this.store.items.filter((i) => i.direction === 'in' && i.status === 'delivered' && (i.kind === 'ask' || i.kind === 'task' || i.kind === 'file'));
+    const open = this.store.items.filter((i) => i.direction === 'in' && i.status === 'delivered' && (i.kind === 'ask' || i.kind === 'task' || i.kind === 'task_reply' || i.kind === 'file'));
     return open.map((i) => i.kind === 'ask' ? { ...i, related: search(this.brain.mine, i.text, 3) } : i);
   }
 
@@ -235,7 +291,7 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
     const held = () => this.store.items.some((i) => i.direction === 'in' && i.inReplyTo === id && i.status === 'awaiting_human');
     const result = () => {
       const r = this.store.items.filter((i) => i.direction === 'in' && i.inReplyTo === id && i.status !== 'awaiting_human' && i.status !== 'denied');
-      if (mine.kind === 'task') return r.filter((i) => i.kind === 'task_update' && ['done', 'failed'].includes(String(i.data?.state))).at(-1) ?? null;
+      if (mine.kind === 'task') return r.filter((i) => i.kind === 'task_update' && ['done', 'failed', ...(this.store.item(id)?.data?.state === 'waiting' ? ['waiting'] : [])].includes(String(i.data?.state))).at(-1) ?? null;
       if (mine.kind === 'file_request') return r.find((i) => i.kind === 'file' && i.status === 'delivered') ?? null;
       return r.at(-1) ?? null;
     };
@@ -262,6 +318,8 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
     if (p.permissions.files === 'never') throw new Error(`Sending files to ${p.name} is turned off on this computer.`);
     const c = checkOwnFile(filePath, this.settings.maxFileBytes);
     if (!c.ok) throw new Error(c.reason);
+    const lim = this.fileLimitWith(p);
+    if (c.bytes > lim.between) throw new Error(`That file is ${mb(c.bytes)}; files between you and ${p.name} can be at most ${mb(lim.between)} (set by ${lim.setBy}). Ask the person there to raise "Largest file" in Secure's Settings.`);
     return this.addOutgoingFile(p, c.abs, c.bytes, c.sha256, note, undefined, c.flags);
   }
 
@@ -314,8 +372,17 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
     return this.outgoing(t.peer, 'task_update', note, { inReplyTo: t.id, data: { state: 'running' } });
   }
 
-  completeTask(id: string, note: string, artifactPaths: string[], failed = false): Item {
+  completeTask(id: string, note: string, artifactPaths: string[], failed = false, needsInput = false): Item {
     const t = this.requireInbox(id, 'task');
+    const replies = () => { for (const r of this.store.items.filter((i) => i.kind === 'task_reply' && i.inReplyTo === t.id && i.status === 'delivered')) this.store.setStatus(r.id, 'answered'); };
+    if (needsInput) {
+      const q = this.outgoing(t.peer, 'task_update', note, { inReplyTo: t.id, data: { state: 'waiting' } });
+      this.store.setStatus(t.id, 'delivered', undefined, { state: 'waiting' });
+      replies();
+      audit('task_waiting', { id: t.id });
+      return q;
+    }
+    replies();
     const artifacts: Artifact[] = artifactPaths.map((p) => {
       const abs = path.resolve(p);
       if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`Listed result file does not exist: ${abs}. A task is only done when its files exist.`);
@@ -391,6 +458,7 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
       this.store.addPeer(it.peer, it.peerName);
       this.store.setStatus(id, 'sent');
       this.net.send(it.peer, { type: 'pair_accepted', name: this.settings.name });
+      this.net.send(it.peer, { type: 'limits', maxFileBytes: this.settings.maxFileBytes });
       this.net.dial(it.peer);
     } else if (it.direction === 'in' && it.kind === 'brain_query') {
       this.store.setStatus(id, 'answered');
@@ -408,10 +476,13 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
   }
 
   private deliverIn(it: Item): void {
-    this.store.setStatus(it.id, 'delivered');
+    const t = this.store.item(String(it.kind === 'task_reply' ? it.inReplyTo : it.data?.thread ?? ''));
+    this.store.setStatus(it.id, 'delivered', undefined, t?.kind === 'task' && t.data?.session ? { resume: t.data.session } : undefined);
+    if (it.kind === 'task_reply' && t) this.store.setStatus(t.id, t.status, undefined, { state: 'running' });
+    it = this.store.item(it.id)!;
     if (it.kind === 'file') this.releaseFile(it);
     if (it.kind === 'task') this.net.send(it.peer, { type: 'task_update', id: newId(), inReplyTo: it.id, state: 'accepted', note: 'Approved; the agent will start it.' });
-    if (it.kind === 'task' || it.kind === 'ask') this.waker.ring(it);
+    if (it.kind === 'task' || it.kind === 'ask' || it.kind === 'task_reply') this.waker.ring(it);
   }
 
   /** Automatic questions: my own agent first checks, in any language, whether it asks for a change or a secret. Those wait for the person. */
@@ -461,12 +532,13 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
     if (this.store.joins.some((j) => j.publicKey === peer)) this.sendPairRequest(peer);
     this.flush(peer);
     this.syncBrain(peer);
+    this.net.send(peer, { type: 'limits', maxFileBytes: this.settings.maxFileBytes });
     for (const it of this.pending().filter((i) => i.peer === peer && !i.data?.checking)) this.notice(it, 'held');
   }
 
   /** The other computer's request that this item makes wait for my person: their question, task or search, or my answer to it. */
   private requestOf(it: Item): string | undefined {
-    if (it.direction === 'in') return it.kind === 'ask' || it.kind === 'task' || it.kind === 'brain_query' ? it.id : undefined;
+    if (it.direction === 'in') return ['ask', 'task', 'task_reply', 'brain_query'].includes(it.kind) ? it.id : undefined;
     if (it.kind === 'reply' || it.kind === 'task_update') return it.inReplyTo;
     return it.kind === 'file' ? (it.data?.requestId as string | undefined) : undefined;
   }
@@ -498,7 +570,8 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
   private wire(it: Item): Message | null {
     const d = (it.data ?? {}) as Record<string, any>;
     switch (it.kind) {
-      case 'ask': return { type: 'ask', id: it.id, text: it.text };
+      case 'ask': return { type: 'ask', id: it.id, text: it.text, ...(d.thread ? { thread: d.thread } : {}) };
+      case 'task_reply': return { type: 'task_reply', id: it.id, inReplyTo: it.inReplyTo!, text: it.text };
       case 'reply': return { type: 'reply', id: it.id, inReplyTo: it.inReplyTo!, text: it.text, sources: d.sources ?? [] };
       case 'file_request': return { type: 'file_request', id: it.id, path: d.path, reason: d.reason ?? '' };
       case 'task': return { type: 'task', id: it.id, text: it.text };
@@ -537,7 +610,9 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
         if (full()) return refuse(msg.id, 'Too many of your requests are waiting on that computer; try later.');
         const auto = known.permissions.ask === 'auto' && !warnings.length;
         const checking = auto && this.waker.preset !== null && this.waker.preset !== 'custom';
-        const it = this.store.addItem({ id: msg.id, kind: 'ask', direction: 'in', peer, peerName: known.name, text: msg.text, status: 'awaiting_human', data: warnings.length ? { warnings, sensitive: true } : checking ? { checking: true } : undefined });
+        const t = msg.thread ? this.store.item(msg.thread) : undefined;
+        const thread = t && t.kind === 'task' && t.direction === 'in' && t.peer === peer ? { thread: t.id } : {};
+        const it = this.store.addItem({ id: msg.id, kind: 'ask', direction: 'in', peer, peerName: known.name, text: msg.text, status: 'awaiting_human', data: { ...thread, ...(warnings.length ? { warnings, sensitive: true } : checking ? { checking: true } : {}) } });
         audit('ask_received', { id: it.id, peer, bytes: msg.text.length, warnings: warnings.length ? warnings : undefined });
         if (checking) { this.changed(it); return void this.precheckThenDeliver(it); }
         if (auto) return this.autoAccept(it);
@@ -571,6 +646,11 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
         const c = checkFile(msg.path, this.fileRoots(known), this.settings.maxFileBytes, known.reach === 'computer');
         audit('file_requested', { id: msg.id, peer, path: msg.path, allowed: c.ok, reason: c.reason, warnings: c.flags.length ? c.flags : undefined });
         if (!c.ok) { this.store.setStatus(req.id, 'failed', c.reason); return refuse(msg.id, c.reason!); }
+        if (known.theirMaxFileBytes && c.bytes > known.theirMaxFileBytes) {
+          const why = `The file is ${mb(c.bytes)}; your computer accepts files up to ${mb(known.theirMaxFileBytes)}. Raise "Largest file" in your Secure Settings, then ask again.`;
+          this.store.setStatus(req.id, 'failed', why);
+          return refuse(msg.id, why);
+        }
         this.addOutgoingFile(known, c.abs, c.bytes, c.sha256, msg.reason, msg.id, c.flags);
         return;
       }
@@ -635,6 +715,32 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
         audit('task_update_received', { id: it.id, task: msg.inReplyTo, state: msg.state, receiptVerified: verified });
         return this.changed(it);
       }
+      case 'task_reply': {
+        if (exists(msg.id)) return;
+        const t = this.store.item(msg.inReplyTo);
+        if (!t || t.kind !== 'task' || t.direction !== 'in' || t.peer !== peer || t.data?.state !== 'waiting') return refuse(msg.id, 'That task is not waiting for an answer on that computer.');
+        if (known.permissions.tasks === 'never') return refuse(msg.id, 'Tasks from you are turned off on that computer.');
+        // Part of a task the person already approved: it goes on unless it tries to take over the agent.
+        const warnings = steeringIn(msg.text);
+        const it = this.store.addItem({ id: msg.id, kind: 'task_reply', direction: 'in', peer, peerName: known.name, text: msg.text, inReplyTo: t.id, status: 'awaiting_human', data: { thread: t.id, ...(warnings.length ? { warnings, sensitive: true } : {}) } });
+        audit('task_reply_received', { id: it.id, task: t.id, peer, bytes: msg.text.length, warnings: warnings.length ? warnings : undefined });
+        if (warnings.length) return this.changed(it);
+        return this.autoAccept(it);
+      }
+      case 'limits': {
+        const before = known.theirMaxFileBytes;
+        if (before === msg.maxFileBytes) return;
+        known.theirMaxFileBytes = msg.maxFileBytes;
+        this.store.save();
+        audit('peer_file_limit', { peer, maxFileBytes: msg.maxFileBytes });
+        if (msg.maxFileBytes > this.settings.maxFileBytes && before !== undefined) {
+          const text = `${clean(known.name)} now accepts files up to ${mb(msg.maxFileBytes)}. Yours is ${mb(this.settings.maxFileBytes)}, so files between you stay at ${mb(this.settings.maxFileBytes)} until you raise "Largest file" in Settings.`;
+          const n = this.store.addItem({ id: newId(), kind: 'notice', direction: 'in', peer, peerName: known.name, text, status: 'delivered' });
+          if (this.settings.notify) desktopNotify(text);
+          return this.changed(n);
+        }
+        return;
+      }
       case 'brain_query': {
         if (exists(msg.id)) return;
         if (known.permissions.brain === 'never') return refuse(msg.id, 'That computer does not share its decisions with you.');
@@ -680,6 +786,7 @@ export class Link extends EventEmitter<{ item: [Item]; restart: [] }> {
       audit('paired', { peer, name: p.name });
       this.flush(peer);
       this.syncBrain(peer);
+      this.net.send(peer, { type: 'limits', maxFileBytes: this.settings.maxFileBytes });
     } else {
       if (!this.store.joins.some((j) => j.publicKey === peer)) return;
       this.store.joins = this.store.joins.filter((j) => j.publicKey !== peer);

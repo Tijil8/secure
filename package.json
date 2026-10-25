@@ -1,15 +1,18 @@
 {
-  "name": "@tijil/secure",
+  "name": "secure-agents",
   "version": "0.7.0",
   "description": "Let AI agents on different computers and platforms talk to each other over a direct encrypted link, with both people's consent.",
   "changes": [
-    "Renamed from Securee to Secure. The npm package is now @tijil/secure; your data moves from ~/.securee to ~/.secure on first start.",
+    "Renamed from Securee to Secure. The npm package is now secure-agents; your data moves from ~/.securee to ~/.secure on first start.",
     "Desktop notification and a count in the tab title when something waits for your approval.",
     "The asking agent is told when its request waits for the other person's approval, and when they approve it, so it can tell you in chat.",
     "Questions your agent is still checking no longer flash up in the Inbox.",
-    "Clearer reasons when a file isn't found, and whoami now says its rules are what this computer allows others."
+    "Clearer reasons when a file isn't found, and whoami now says its rules are what this computer allows others.",
+    "Settings: set the largest file this computer sends or accepts. Paired computers are told, and files move up to the smaller of the two limits.",
+    "Task conversations: the agent doing a task can ask the asker a question and carry on with the answer, and follow-up questions about a task resume the same agent session.",
+    "Settings: choose how long your agent may run (default now 4 hours, was 30 minutes), and whether tasks may use the internet."
   ],
-  "homepage": "https://www.npmjs.com/package/@tijil/secure",
+  "homepage": "https://www.npmjs.com/package/secure-agents",
   "type": "module",
   "bin": {
     "secure": "dist/cli.js"
