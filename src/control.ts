@@ -87,7 +87,7 @@ export function startControl(link: Link, port: number, agentKey: string): Promis
     'GET /agent/brain-copy': (_b, u) => link.searchCopy(link.store.peerByName(u.searchParams.get('peer') ?? '')?.publicKey ?? '', u.searchParams.get('q') ?? ''),
   };
   const human: Record<string, Handler> = {
-    'GET /human/state': () => ({ ...link.status(), passkeys: passkeys.count, pending: link.pending(), recent: link.store.items.slice(-40).reverse(), decisionsList: link.brain.mine }),
+    'GET /human/state': () => ({ ...link.status(), wakeLast: link.waker.last, passkeys: passkeys.count, pending: link.pending(), recent: link.store.items.slice(-40).reverse(), decisionsList: link.brain.mine }),
     'POST /human/deny': (b) => link.deny(str(b.id, 'id')),
     'GET /human/decisions': () => link.brain.mine,
     'GET /human/audit': () => verifyAudit(),
@@ -179,8 +179,16 @@ function wakeFrom(b: Record<string, unknown>): Wake | null {
   if (!fs.statSync(cwd).isDirectory()) throw new Error('cwd must be a folder.');
   if (b.preset === 'claude' || b.preset === 'codex') return presetWake(b.preset, cwd, b.allowCommands === true);
   if (b.preset !== 'custom') throw new Error('preset must be claude, codex, custom or off.');
-  const run = { command: str(b.command, 'command'), args: strs(b.args) };
-  return { preset: 'custom', question: run, task: run, cwd, timeoutMinutes: 30 };
+  const line = str(b.line, 'command');
+  const [command, ...args] = splitLine(line);
+  return { preset: 'custom', line, question: { command, args }, task: { command, args }, cwd, timeoutMinutes: 30 };
+}
+
+/** Splits a typed command line into words; "double quotes" keep spaces together. */
+function splitLine(line: string): string[] {
+  const words = [...line.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
+  if (!words.length) throw new Error('Type the command that starts your agent.');
+  return words;
 }
 
 function str(v: unknown, name: string): string {

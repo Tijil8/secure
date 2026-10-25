@@ -14,15 +14,13 @@ export interface Permissions {
   send: Rule;
   /** Files leave this computer: only from shared folders, never secrets. */
   files: Rule;
-  /** Tasks this peer asks my agent to run. 'auto' is treated as 'ask': a task always needs my yes. */
+  /** Tasks this peer asks my agent to run. */
   tasks: Rule;
   /** This peer may search my shared decisions and keep an offline copy of them. */
   brain: Rule;
 }
 
 export const DEFAULT_PERMISSIONS: Permissions = { ask: 'ask', send: 'ask', files: 'ask', tasks: 'ask', brain: 'auto' };
-/** Questions and tasks always reach the agent through the person: 'auto' from older versions becomes 'ask'. */
-const humanFirst = (p: Permissions): Permissions => ({ ...p, ask: p.ask === 'auto' ? 'ask' : p.ask, tasks: p.tasks === 'auto' ? 'ask' : p.tasks });
 
 export const RULE_KEYS = ['ask', 'send', 'files', 'tasks', 'brain'] as const;
 export type RuleKey = typeof RULE_KEYS[number];
@@ -71,7 +69,7 @@ export const newId = () => crypto.randomBytes(8).toString('hex');
 const FINISHED: ItemStatus[] = ['sent', 'answered', 'denied', 'failed', 'delivered'];
 
 export class Store {
-  peers = readSealed<Peer[]>('peers.sealed', []).map((p) => ({ ...p, permissions: humanFirst({ ...DEFAULT_PERMISSIONS, ...p.permissions }), shared: p.shared ?? [] }));
+  peers = readSealed<Peer[]>('peers.sealed', []).map((p) => ({ ...p, permissions: { ...DEFAULT_PERMISSIONS, ...p.permissions }, shared: p.shared ?? [] }));
   invites = readSealed<Invite[]>('invites.sealed', []);
   joins = readSealed<Join[]>('joins.sealed', []);
   items = readSealed<Item[]>('items.sealed', []);

@@ -42,6 +42,8 @@ Next time you turn on the computer, run: npx securee start"
 
 ## 4. After the command runs
 
+If this computer has an older Securee folder made with `git clone`, tell the person they can delete it: the command above points Claude Code and Codex at the new copy.
+
 Tell the person: "Close me completely and open me again (a new session), so I get the Securee tools. Then say: connect Securee."
 
 If you are not Claude Code or Codex, the command printed how to add Securee to other agents: add a local (stdio) MCP server with the command and arguments it shows.

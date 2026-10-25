@@ -40,6 +40,7 @@ table{width:100%;border-collapse:collapse;font-size:14px} td,th{text-align:left;
 .gate input[type=password]{width:100%;font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--sunk);color:var(--ink)}
 .gate button.ok{width:100%;padding:10px}
 .rules td:last-child{text-align:right}
+.note{color:var(--ink);background:var(--accent-soft);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:14px}
 .toast{color:var(--bad);background:var(--bad-soft);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:14px}
 </style></head><body><main>
 <div class="gate" id="signin-wrap"><form id="signin" class="card" hidden><div class="mark"><svg width="55%" height="55%" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div><h2>Sign in to Securee</h2><p class="muted">Type your passphrase. Your agent never knows it, so only you can approve.</p>
@@ -56,8 +57,10 @@ table{width:100%;border-collapse:collapse;font-size:14px} td,th{text-align:left;
 <section><h2>Brain</h2><div class="card"><p class="muted">Decisions on this computer. Shared ones can be searched by your paired agents (if their Brain rule allows) and copied to them for when this computer is off.</p><table><thead><tr><th>Decision</th><th>Sources</th><th>Shared</th></tr></thead><tbody id="brain"></tbody></table></div></section>
 <section><h2>Recent</h2><div class="card"><table><thead><tr><th>When</th><th>What</th><th>Status</th></tr></thead><tbody id="recent"></tbody></table></div></section>
 <section><h2>Wake your agent</h2><div class="card"><p id="wake"></p>
-<div class="row"><select id="wake-preset" aria-label="Agent to wake"><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="off">Off</option></select>
+<div class="row"><select id="wake-preset" aria-label="Agent to wake"><option value="off">Off</option><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="custom">Other agent (type its command)</option></select>
 <input id="wake-cwd" class="field" placeholder="/full/path/to/project" aria-label="Project folder"></div>
+<input id="wake-line" class="field" hidden placeholder="Command that runs your agent once, reading the prompt from stdin, e.g. gemini -p" aria-label="Agent command">
+<p id="wake-last" class="muted" hidden></p>
 <div class="row"><label class="row muted"><input type="checkbox" id="wake-cmds"> tasks may run commands</label><button id="wake-save" style="margin-left:auto">Save</button></div>
 <p class="muted">Only for questions and tasks you approve. Questions run read-only.</p></div></section>
 <section><h2>Passkeys</h2><div class="card"><div class="row"><p class="muted" id="pk-count" style="flex:1"></p><button id="pk-add">Add another passkey</button></div></div></section>
@@ -99,7 +102,8 @@ async function register(start) {
 document.getElementById('pk-setup').onclick = () => register(() => api('/human/passkey/options', {})).then(load, (e) => { document.getElementById('pk-err').textContent = e.message; });
 document.getElementById('pk-add').onclick = () => register(() => act('add-passkey', {})).then(load, (e) => alertBox(e.message));
 document.getElementById('update-install').onclick = () => { const v = document.getElementById('update-install').dataset.version; document.getElementById('update-msg').textContent = 'Installing…'; act('update', { version: v }).then(r => { document.getElementById('update-msg').textContent = r && !r.error ? 'Installed ' + r.installed + '. ' + r.next : ''; }); };
-document.getElementById('wake-save').onclick = () => { const preset = document.getElementById('wake-preset').value; act('wake', { preset, cwd: document.getElementById('wake-cwd').value || '/', allowCommands: document.getElementById('wake-cmds').checked }).then(load); };
+document.getElementById('wake-preset').onchange = (e) => { document.getElementById('wake-line').hidden = e.target.value !== 'custom'; };
+document.getElementById('wake-save').onclick = () => { const preset = document.getElementById('wake-preset').value; act('wake', { preset, cwd: document.getElementById('wake-cwd').value || '/', line: document.getElementById('wake-line').value, allowCommands: document.getElementById('wake-cmds').checked }).then(load); };
 const el = (tag, props = {}, ...kids) => { const e = document.createElement(tag); Object.assign(e, props); for (const k of kids) e.append(k); return e; };
 const LABEL = { pair: 'pairing', ask: 'question', reply: 'answer', file_request: 'file request', file: 'file', task: 'task', task_update: 'task update', brain_query: 'brain search', brain_result: 'brain results' };
 const what = (i) => (i.direction === 'in' ? 'From ' : 'To ') + i.peerName + ': ' + (LABEL[i.kind] || i.kind);
@@ -127,7 +131,7 @@ function pendingCard(i) {
     : 'This reaches your agent as a request from another agent, never as your instruction.';
   const yes = i.kind === 'pair' ? (i.direction === 'out' ? 'Join' : 'Pair') : i.kind === 'file' && i.direction === 'in' ? 'Give it to my agent' : i.direction === 'in' && ['reply', 'task_update', 'brain_result'].includes(i.kind) ? 'Let my agent read it' : i.kind === 'task' ? 'Approve task' : i.kind === 'brain_query' ? 'Allow search' : i.direction === 'out' ? 'Send' : 'Let my agent read it';
   const warnings = d.warnings || [];
-  const ok = el('button', { className: 'ok', textContent: yes, onclick: () => act('approve', { id: i.id }).then(load) });
+  const ok = el('button', { className: 'ok', textContent: yes, onclick: () => act('approve', { id: i.id }).then((r) => { if (r && !r.error && i.direction === 'in' && (i.kind === 'ask' || i.kind === 'task') && !lastState.wake) notice('Approved. Your agent is not woken automatically: tell it "check Securee" so it ' + (i.kind === 'task' ? 'does the task.' : 'answers.')); load(); }) });
   const checks = [];
   if (i.kind === 'pair') { ok.disabled = true; const c = el('input', { type: 'checkbox', onchange: () => { ok.disabled = !c.checked; } }); checks.push(el('label', { className: 'row' }, c, 'I compared the safety number with the other person and it matches')); }
   if (warnings.length) { ok.disabled = true; const c = el('input', { type: 'checkbox', onchange: () => { ok.disabled = !c.checked; } }); checks.push(el('label', { className: 'row' }, c, 'I read it and still want my agent to get it')); }
@@ -145,17 +149,18 @@ function peerCard(p) {
       el('span', { className: 'muted', textContent: p.brainCopy ? '· their decisions copied ' + new Date(p.brainCopy).toLocaleString() : '' }),
       el('button', { className: 'no', textContent: 'Unpair', style: 'margin-left:auto', onclick: () => act('unpair', { peer: p.publicKey }).then(load) })),
     el('table', { className: 'rules' }, el('tbody', {}, ...RULES.map(([k, t]) => el('tr', {}, el('td', { textContent: t }), el('td', {}, ruleSelect(p, k)))))),
+    el('p', { className: 'muted', textContent: 'Automatic still stops for you when a message looks like it is trying to take over your agent or contains a secret.' }),
     el('div', {}, el('strong', { textContent: 'Folders ' + p.name + ' may request files from' }), ...(p.shared.length ? p.shared.map(f => el('div', { className: 'row' }, el('code', { textContent: f }), el('button', { textContent: 'Stop sharing', onclick: () => act('share', { peer: p.publicKey, folder: f, remove: true }).then(load) }))) : [el('p', { className: 'muted', textContent: 'None. Without a shared folder, they can only get files your agent offers.' })])),
     el('div', { className: 'row' }, folder, el('button', { textContent: 'Share folder', onclick: () => folder.value && act('share', { peer: p.publicKey, folder: folder.value }).then((r) => { if (r.error) alertBox(r.error); load(); }) })));
 }
+function notice(msg) { const pend = document.getElementById('pending'); pendingSig = ''; pend.prepend(el('p', { className: 'note', role: 'status', textContent: msg })); }
 function alertBox(msg) { const pend = document.getElementById('pending'); pendingSig = ''; pend.prepend(el('p', { className: 'toast', role: 'alert', textContent: msg })); }
 function ruleSelect(p, k) {
-  const s = el('select', { ariaLabel: k + ' rule for ' + p.name, onchange: () => act('rule', { peer: p.publicKey, key: k, rule: s.value }).then(load) });
-  const opts = k === 'tasks' || k === 'ask' ? [['ask', 'Ask me'], ['never', 'Never']] : [['auto', 'Automatic'], ['ask', 'Ask me'], ['never', 'Never']];
-  for (const [v, t] of opts) s.append(el('option', { value: v, textContent: t, selected: p.permissions[k] === v }));
+  const s = el('select', { ariaLabel: k + ' rule for ' + p.name, onchange: () => act('rule', { peer: p.publicKey, key: k, rule: s.value }).then((r) => { if (r && r.error) s.value = p.permissions[k]; s.blur(); load(); }) });
+  for (const [v, t] of [['auto', 'Automatic'], ['ask', 'Ask me'], ['never', 'Never']]) s.append(el('option', { value: v, textContent: t, selected: p.permissions[k] === v }));
   return s;
 }
-let pendingSig = '';
+let pendingSig = '', lastState = {};
 async function load() {
   const s = await api('/human/state');
   signin.hidden = s.error !== 'signin';
@@ -164,6 +169,9 @@ async function load() {
   document.getElementById('signin-wrap').hidden = !app.hidden;
   if (!s.error) document.getElementById('pk-count').textContent = s.passkeys + ' passkey(s) set up. Adding another needs a touch of an existing one.';
   if (s.error) { if (s.error !== 'signin') document.getElementById('signin-err').textContent = s.error; return; }
+  lastState = s;
+  const wl = document.getElementById('wake-last'); wl.hidden = !s.wakeLast;
+  if (s.wakeLast) { wl.textContent = new Date(s.wakeLast.at).toLocaleTimeString() + ' · ' + s.wakeLast.message; wl.style.color = s.wakeLast.ok ? '' : 'var(--bad)'; }
   const up = document.getElementById('update'); up.hidden = !s.update_available;
   if (s.update_available) { document.getElementById('update-head').textContent = 'Securee ' + s.update_available.latest + ' is available (you have ' + s.update_available.current + ')'; document.getElementById('update-link').href = s.update_available.changes; document.getElementById('update-install').dataset.version = s.update_available.latest; }
   document.getElementById('wake').textContent = s.wake ? 'Wakes your agent only for what you approve: ' + s.wake : 'Your agent is not woken automatically.';

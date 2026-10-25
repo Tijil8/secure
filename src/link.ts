@@ -30,7 +30,7 @@ export class Link extends EventEmitter<{ item: [Item] }> {
   readonly keys: KeyPair = loadOrCreateIdentity();
   readonly me = this.keys.publicKey.toString('hex');
   private net: Net;
-  private waker: Waker;
+  readonly waker: Waker;
   private incoming = new Map<string, Incoming>();
   private streaming = new Set<string>();
   private rate = new Map<string, { start: number; count: number }>();
@@ -145,7 +145,6 @@ export class Link extends EventEmitter<{ item: [Item] }> {
   }
 
   setRule(name: string, key: RuleKey, rule: Rule): void {
-    if ((key === 'ask' || key === 'tasks') && rule === 'auto') throw new Error(`${key === 'ask' ? 'Questions' : 'Tasks'} always need your yes: choose "ask" or "never".`);
     const p = this.requirePeer(name);
     p.permissions[key] = rule;
     this.store.save();
@@ -346,10 +345,7 @@ export class Link extends EventEmitter<{ item: [Item] }> {
       this.store.setStatus(id, 'answered');
       this.answerBrain(it.peer, it.id, it.text);
     } else if (it.direction === 'in') {
-      this.store.setStatus(id, 'delivered');
-      if (it.kind === 'file') this.releaseFile(it);
-      if (it.kind === 'task') this.net.send(it.peer, { type: 'task_update', id: newId(), inReplyTo: it.id, state: 'accepted', note: 'Approved; the agent will start it.' });
-      if (it.kind === 'task' || it.kind === 'ask') this.waker.ring(it);
+      this.deliverIn(it);
     } else {
       this.store.setStatus(id, 'queued');
       this.flush(it.peer);
@@ -357,6 +353,20 @@ export class Link extends EventEmitter<{ item: [Item] }> {
     const out = this.store.item(id)!;
     this.changed(out);
     return out;
+  }
+
+  private deliverIn(it: Item): void {
+    this.store.setStatus(it.id, 'delivered');
+    if (it.kind === 'file') this.releaseFile(it);
+    if (it.kind === 'task') this.net.send(it.peer, { type: 'task_update', id: newId(), inReplyTo: it.id, state: 'accepted', note: 'Approved; the agent will start it.' });
+    if (it.kind === 'task' || it.kind === 'ask') this.waker.ring(it);
+  }
+
+  /** The person set this kind to "Automatic" and nothing in it was flagged. */
+  private autoAccept(it: Item): void {
+    audit('auto_approved', { id: it.id, kind: it.kind, peer: it.peer });
+    this.deliverIn(it);
+    this.changed(this.store.item(it.id)!);
   }
 
   deny(id: string): Item {
@@ -447,6 +457,7 @@ export class Link extends EventEmitter<{ item: [Item] }> {
         if (full()) return refuse(msg.id, 'Too many of your requests are waiting on that computer; try later.');
         const it = this.store.addItem({ id: msg.id, kind: 'ask', direction: 'in', peer, peerName: known.name, text: msg.text, status: 'awaiting_human', data: flagged });
         audit('ask_received', { id: it.id, peer, bytes: msg.text.length, warnings: flagged?.warnings });
+        if (known.permissions.ask === 'auto' && !flagged) return this.autoAccept(it);
         return this.changed(it);
       }
       case 'reply': {
@@ -519,8 +530,10 @@ export class Link extends EventEmitter<{ item: [Item] }> {
         if (exists(msg.id)) return;
         if (known.permissions.tasks === 'never') return refuse(msg.id, 'Tasks from you are turned off on that computer.');
         if (full()) return refuse(msg.id, 'Too many of your requests are waiting on that computer; try later.');
-        const it = this.store.addItem({ id: msg.id, kind: 'task', direction: 'in', peer, peerName: known.name, text: msg.text, status: 'awaiting_human', data: hold(msg.text) });
+        const flagged = hold(msg.text);
+        const it = this.store.addItem({ id: msg.id, kind: 'task', direction: 'in', peer, peerName: known.name, text: msg.text, status: 'awaiting_human', data: flagged });
         audit('task_received', { id: it.id, peer, bytes: msg.text.length });
+        if (known.permissions.tasks === 'auto' && !flagged) return this.autoAccept(it);
         return this.changed(it);
       }
       case 'task_update': {

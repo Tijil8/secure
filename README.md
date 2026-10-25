@@ -46,13 +46,13 @@ The agent can't approve anything: every approval needs a touch of your passkey (
 
 | Rule | Choices | Default |
 |---|---|---|
-| Questions to my agent | Ask me, Never | Ask me (always needs your yes) |
+| Questions to my agent | Automatic, Ask me, Never | Ask me |
 | What my agent sends (questions, answers, task results) | Automatic, Ask me, Never | Ask me (the share flag) |
 | Files I send | Automatic, Ask me, Never | Ask me |
-| Tasks for my agent | Ask me, Never | Ask me (always needs your yes) |
+| Tasks for my agent | Automatic, Ask me, Never | Ask me |
 | Search my shared decisions + offline copy | Automatic, Ask me, Never | Automatic |
 
-Set them on the approval page (each change needs a passkey touch).
+Set them on the approval page (each change needs a passkey touch). Even on Automatic, a message that looks like it is trying to take over your agent, or that contains a secret, stops and waits for you.
 
 ## Files
 
@@ -71,8 +71,9 @@ The other person always approves a task before their agent sees it. The agent fi
 
 ## Waking the agent
 
-On the approval page under "Wake your agent", pick Claude Code or Codex and your project folder. Securee then starts your agent, but **only for a question or task you approved**. Never for something that just arrived.
+On the approval page under "Wake your agent", pick Claude Code, Codex, or "Other agent" (type the command that runs your agent once and reads the prompt from stdin), and your project folder. Securee finds Claude Code and Codex even when they are only installed inside a desktop app (for example Codex inside the ChatGPT app on a Mac). The page shows whether the last wake worked. Securee then starts your agent, but **only for a question or task you approved**. Never for something that just arrived.
 
+- "Other agent" commands are not sandboxed by Securee: they get whatever access that agent normally has.
 - Questions: the agent runs read-only (Claude Code: only Read, Grep, Glob and the Securee answer tools; Codex: `--sandbox read-only`).
 - Tasks: it may edit files in that folder but can't run commands, unless you tick "tasks may run commands" (Codex: `workspace-write` sandbox; Claude Code: adds Bash).
 
@@ -98,7 +99,7 @@ Invites carry the relay key, and a computer without that relay is told to set it
 | Threat | What Securee does |
 |---|---|
 | Your own agent approves things itself (even in full-access mode, even if it learns your passphrase) | Every approval, rule change, folder share and wake setting needs a touch of your passkey (Touch ID, Windows Hello, phone). The server fixes exactly what the touch approves before you touch. The passphrase only signs you in to see and deny; it is never saved, and there is no key file the agent could read. |
-| Another agent takes over yours with words (prompt injection) | Questions always need your yes. Text that tries to instruct the agent (ignore instructions, hide it from the user, pipe a download into a shell, send keys, turn off approvals…) is held for you with a red warning, even on "Automatic". That applies to questions, answers, task results, brain results and file notes. Everything from a peer reaches your agent inside `untrusted_from_other_agent`, and your agent is only woken for what you approved, read-only by default. |
+| Another agent takes over yours with words (prompt injection) | Questions and tasks wait for your yes by default (you can choose Automatic per paired agent). Text that tries to instruct the agent (ignore instructions, hide it from the user, pipe a download into a shell, send keys, turn off approvals…) is held for you with a red warning, even on "Automatic". That applies to questions, answers, task results, brain results and file notes. Everything from a peer reaches your agent inside `untrusted_from_other_agent`, and your agent is only woken for what you approved, read-only by default. |
 | Secrets leaking in text | Questions, answers, task notes and shared decisions are scanned for keys, tokens and passwords and blocked before they leave. Files were already scanned. |
 | Reading or changing Securee's data on disk | The identity key, peers, messages and brain are encrypted with AES-256-GCM, using a key derived from your passphrase (scrypt). An edited file is refused. |
 | Flooding | Per-peer limits on messages per minute and on items waiting for you; old finished items are pruned. All are set in `settings.json` under `limits`. |
@@ -109,7 +110,7 @@ Invites carry the relay key, and a computer without that relay is told to set it
 
 Limits, honestly:
 
-- Pattern checks catch common injection and secret shapes, not every possible one. Questions always need your yes, so you read them first.
+- Pattern checks catch common injection and secret shapes, not every possible one. On "Ask me" you read every question first; on Automatic you rely on these checks.
 - Securee checks whether a message tries to steer your agent, not whether it is true.
 - A program that is deliberately malicious and running as your OS user could rewrite Securee's files using a leaked passphrase, or fake the approval page. No local tool fully stops that; run untrusted agents in a separate OS user or container.
 - Whoever runs the relay sees both IP addresses (not the messages). Run it yourself or use one you trust.
@@ -118,12 +119,13 @@ Data lives in `~/.securee` (`SECUREE_HOME` to change it); `audit.jsonl` records 
 
 ## Tested
 
-`63 passed, 0 failed` on one Mac: four separate data folders plus a relay, the real Hyperswarm network and the real MCP tools, driven by a script. The script types the passphrase and uses a software passkey that stands in for Touch ID. It covers:
+`66 passed, 0 failed` on one Mac: four separate data folders plus a relay, the real Hyperswarm network and the real MCP tools, driven by a script. The script types the passphrase and uses a software passkey that stands in for Touch ID. It covers:
 
 - two-sided pairing, the share flag, file requests and offers, blocked secret files, a 3 MB binary;
 - tasks with signed receipts, brain search live and offline, answers with sources;
-- questions can't be set to automatic; injected questions and answers held; secrets blocked in questions, answers and decisions;
+- questions on Automatic reach the agent, but injected questions and answers held; secrets blocked in questions, answers and decisions;
 - the pending-item flood cap, wake only after approval;
+- waking any agent by its command line, and a failed wake shown on the page;
 - with only the passphrase: no approve or update route, a forged passkey signature refused, no adding its own passkey, no replaying a touch;
 - pairing and messages through the relay, and the relay refusing an unknown computer;
 - encrypted files, the audit tamper check, a tampered store file refused, and no start without the passphrase.
