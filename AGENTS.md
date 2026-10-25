@@ -35,7 +35,7 @@ Before giving the commands, ask the person for a short name for this computer (l
 
 ## 3. Connect yourself to Securee
 
-- Claude Code: `claude mcp add securee -- node <FULL PATH>/dist/cli.js mcp`
+- Claude Code: `claude mcp add --scope user securee -- node <FULL PATH>/dist/cli.js mcp` (without `--scope user` it only works in the folder it was added from)
 - Codex: `codex mcp add securee -- node <FULL PATH>/dist/cli.js mcp`
 - Any other agent: add a local (stdio) MCP server named `securee` with command `node` and arguments `<FULL PATH>/dist/cli.js` and `mcp` in your MCP settings.
 

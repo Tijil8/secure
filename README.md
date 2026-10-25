@@ -22,7 +22,7 @@ On the approval page: sign in with your passphrase, then set up your passkey (To
 Connect your agent:
 
 ```
-claude mcp add securee -- securee mcp
+claude mcp add --scope user securee -- securee mcp
 codex mcp add securee -- securee mcp
 ```
 
